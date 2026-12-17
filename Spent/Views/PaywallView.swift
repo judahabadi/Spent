@@ -42,7 +42,7 @@ struct PaywallView: View {
                         Text("Loading...")
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
                     } else {
-                        Text("Subscribe for $1/mo")
+                        Text("Subscribe for \(priceLabel)")
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
                     }
                 }
@@ -77,10 +77,21 @@ struct PaywallView: View {
         }
     }
 
+    private var priceLabel: String {
+        let wanted = appVM.settings.userMode.isStudent
+            ? StoreKitService.studentProductID : StoreKitService.standardProductID
+        let product = appVM.storeKit.products.first(where: { $0.id == wanted }) ?? appVM.storeKit.products.first
+        return product.map { "\($0.displayPrice)/mo" } ?? "$1/mo"
+    }
+
     // MARK: - Actions
 
     private func purchase() async {
-        guard let product = appVM.storeKit.products.first else {
+        // Students get the student plan; everyone else the standard plan.
+        let wanted = appVM.settings.userMode.isStudent
+            ? StoreKitService.studentProductID : StoreKitService.standardProductID
+        guard let product = appVM.storeKit.products.first(where: { $0.id == wanted })
+                ?? appVM.storeKit.products.first else {
             self.error = "Products unavailable. Please try again."
             return
         }
@@ -88,7 +99,10 @@ struct PaywallView: View {
         defer { isLoading = false }
         do {
             let purchased = try await appVM.storeKit.purchase(product)
-            if purchased { dismiss() }
+            if purchased {
+                await appVM.loadTodayReceipt()   // unblurs the receipt + widget
+                dismiss()
+            }
         } catch {
             self.error = error.localizedDescription
         }

@@ -10,8 +10,17 @@ Spent shows you the real cost of your screen time by converting hours into dolla
 |--------|---------|
 | `Spent` | Main iOS app (SwiftUI, @Observable) |
 | `SpentWidgets` | Home screen widgets (small, medium, large) |
-| `SpentActivityReport` | DeviceActivity report extension — reads raw screen time |
-| `SpentActivityMonitor` | DeviceActivity monitor — triggers on thresholds |
+| `SpentActivityReport` | DeviceActivity report extension — **draws the receipt** (exact minutes, names, icons) |
+| `SpentActivityMonitor` | DeviceActivity monitor — per-app minute thresholds + daily archive (streaks, widget, history) |
+
+### How Screen Time data flows
+
+Apple sandboxes the report extension: it can read the App Group but can't send
+data back to the app. So:
+
+- **Receipt (exact):** the app embeds `DeviceActivityReport(.totalActivity)`; the extension renders the whole receipt, reading settings, categories and subscription state from the App Group.
+- **Everything else (estimate):** `SpentActivityMonitor` records the highest minute threshold reached per tracked app. The app, widget, streaks and notifications use those counters. At midnight the day is archived and scored.
+- **Categories** are stored per app token (`spent.categoryOverrides.tokens`) so both sides agree.
 | `SpentTests` | Unit tests (calculation engine, models, streaks) |
 | `SpentUITests` | UI tests (onboarding, receipt screen) |
 
@@ -19,11 +28,11 @@ Spent shows you the real cost of your screen time by converting hours into dolla
 
 - **SwiftUI** — `@Observable` pattern throughout (no ObservableObject)
 - **FamilyControls + DeviceActivity** — screen time data
-- **CloudKit** — receipt history, settings sync, email auth tokens
+- **CloudKit** — receipt history and streak sync
 - **StoreKit 2** — subscriptions ($1/mo standard, $0.49/mo student)
-- **Sign in with Apple** — primary auth; email auth backed by CloudKit
+- **Sign in with Apple** — the only sign-in method
 - **WidgetKit** — home screen widgets (small, medium, large)
-- **MetricKit** — crash and performance reporting
+- **MetricKit** — crash and performance payloads saved to Documents/Diagnostics
 
 ## Bundle IDs
 
@@ -56,7 +65,8 @@ App Group: `group.app.spent` · CloudKit container: `iCloud.app.spent`
 git clone https://github.com/judahabadi/spent.git
 cd spent
 open Spent.xcodeproj   # let Xcode resolve signing on first open
-fastlane test          # run unit tests locally
+xcodebuild test -project Spent.xcodeproj -scheme Spent \
+  -destination 'platform=iOS Simulator,name=iPhone 16'   # unit tests
 ```
 
 ## Entitlements & Capabilities

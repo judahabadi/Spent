@@ -2,6 +2,7 @@ import Foundation
 import DeviceActivity
 import FamilyControls
 import ManagedSettings
+import WidgetKit
 
 // Woken by the system at interval boundaries and usage threshold events.
 // Event name format: "app<N>-<minutes>" where N is the app's index in the
@@ -33,10 +34,29 @@ final class SpentDeviceActivityMonitor: DeviceActivityMonitor {
         }
 
         let count = defaults?.integer(forKey: "spent.apps.count") ?? 0
-        for i in 0..<count {
+        archiveCounters(count: count)
+        for i in 0..<max(count, 64) {
             defaults?.removeObject(forKey: "spent.threshold.app\(i)")
         }
         defaults?.set(today, forKey: "spent.threshold.resetDay")
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    // Saves the finished day's per-app minutes under that day's stamp before the
+    // counters are cleared, so the app can score the day (streaks, history) even
+    // if it wasn't opened. Must match ThresholdDataStore.archiveCounters.
+    private func archiveCounters(count: Int) {
+        guard let day = defaults?.string(forKey: "spent.threshold.resetDay"), count > 0 else { return }
+        let minutes = (0..<count).map { defaults?.integer(forKey: "spent.threshold.app\($0)") ?? 0 }
+        var archive: [String: [Int]] = [:]
+        if let data = defaults?.data(forKey: "spent.threshold.archive"),
+           let decoded = try? JSONDecoder().decode([String: [Int]].self, from: data) {
+            archive = decoded
+        }
+        archive[day] = minutes
+        if let data = try? JSONEncoder().encode(archive) {
+            defaults?.set(data, forKey: "spent.threshold.archive")
+        }
     }
 
     // Stable per-calendar-day key (yyyy-MM-dd) used to guard daily resets.
@@ -64,9 +84,9 @@ final class SpentDeviceActivityMonitor: DeviceActivityMonitor {
         let current = defaults?.integer(forKey: key) ?? 0
         if minutes > current {
             defaults?.set(minutes, forKey: key)
+            WidgetCenter.shared.reloadAllTimelines()
         }
         defaults?.set(Date().timeIntervalSince1970, forKey: "spent.threshold.ts")
     }
 
-    static let appsPerGroup = 4
 }

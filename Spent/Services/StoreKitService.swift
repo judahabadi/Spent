@@ -11,8 +11,8 @@ final class StoreKitService {
 
     private var updateListenerTask: Task<Void, Error>?
 
-    static let standardProductID = "com.spent.standard.monthly"
-    static let studentProductID = "com.spent.student.monthly"
+    static let standardProductID = "app.spent.standard.monthly"
+    static let studentProductID = "app.spent.student.monthly"
 
     init() {
         updateListenerTask = listenForTransactions()
@@ -81,11 +81,6 @@ final class StoreKitService {
     func restorePurchases() async throws {
         try await AppStore.sync()
         await updateSubscriptionStatus()
-    }
-
-    // In degraded mode (day 8+ without subscription)
-    var isDegraded: Bool {
-        !isSubscribed && !isTrialing
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {

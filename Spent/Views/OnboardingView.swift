@@ -4,8 +4,6 @@ import AuthenticationServices
 struct OnboardingView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var page = 0
-    @State private var showEmailSignIn = false
-    @State private var showEmailSignUp = false
 
     var body: some View {
         ZStack {
@@ -23,12 +21,6 @@ struct OnboardingView: View {
                 dotsIndicator
                     .padding(.bottom, 40)
             }
-        }
-        .sheet(isPresented: $showEmailSignIn) {
-            EmailAuthView(startInSignUpMode: false)
-        }
-        .sheet(isPresented: $showEmailSignUp) {
-            EmailAuthView(startInSignUpMode: true)
         }
     }
 
@@ -97,27 +89,8 @@ struct OnboardingView: View {
             .frame(height: 50)
             .padding(.horizontal, 32)
 
-            Button {
-                showEmailSignUp = true
-            } label: {
-                Text("Create Account with Email")
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Color(.secondarySystemBackground))
-                    .foregroundStyle(.primary)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-            }
-            .padding(.horizontal, 32)
-
-            Button {
-                showEmailSignIn = true
-            } label: {
-                Text("Already have an account? Sign in")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.bottom, 80)
+            Color.clear.frame(height: 0)
+                .padding(.bottom, 80)
         }
     }
 
@@ -275,108 +248,5 @@ struct OnboardingView: View {
                     .animation(.easeInOut, value: page)
             }
         }
-    }
-}
-
-struct EmailAuthView: View {
-    var startInSignUpMode: Bool = false
-
-    @Environment(AppViewModel.self) private var appVM
-    @Environment(\.dismiss) private var dismiss
-    @State private var email = ""
-    @State private var password = ""
-    @State private var isSignUp: Bool
-    @State private var isLoading = false
-    @State private var error: String?
-
-    init(startInSignUpMode: Bool = false) {
-        self.startInSignUpMode = startInSignUpMode
-        _isSignUp = State(initialValue: startInSignUpMode)
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    VStack(spacing: 0) {
-                        TextField("Email", text: $email)
-                            .keyboardType(.emailAddress)
-                            .autocapitalization(.none)
-                            .textContentType(.emailAddress)
-                            .font(.system(size: 15, design: .monospaced))
-                            .padding()
-                            .background(Color(.secondarySystemBackground))
-
-                        Divider()
-
-                        SecureField("Password", text: $password)
-                            .textContentType(isSignUp ? .newPassword : .password)
-                            .font(.system(size: 15, design: .monospaced))
-                            .padding()
-                            .background(Color(.secondarySystemBackground))
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                    if let error {
-                        Text(error)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    Button {
-                        Task {
-                            isLoading = true
-                            error = nil
-                            do {
-                                if isSignUp {
-                                    try await appVM.auth.signUpWithEmail(email, password: password)
-                                } else {
-                                    try await appVM.auth.signInWithEmail(email, password: password)
-                                }
-                                dismiss()
-                            } catch {
-                                self.error = error.localizedDescription
-                            }
-                            isLoading = false
-                        }
-                    } label: {
-                        Group {
-                            if isLoading {
-                                ProgressView().tint(Color(.systemBackground))
-                            } else {
-                                Text(isSignUp ? "Create Account" : "Sign In")
-                                    .font(.system(size: 16, weight: .semibold, design: .monospaced))
-                                    .frame(maxWidth: .infinity)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(.primary)
-                    .foregroundStyle(.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                    Button {
-                        withAnimation { isSignUp.toggle() }
-                        error = nil
-                    } label: {
-                        Text(isSignUp ? "Already have an account? Sign in" : "Don't have an account? Create one")
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(24)
-            }
-            .navigationTitle(isSignUp ? "Create Account" : "Sign In")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                        .font(.system(size: 14, design: .monospaced))
-                }
-            }
-        }
-        .fontDesign(.monospaced)
     }
 }

@@ -37,6 +37,17 @@ final class ScreenTimeService {
     // Creates one DeviceActivityName per group of appsPerGroup apps, each with
     // threshold events at every milestone minute. SpentActivityMonitor records
     // the highest threshold reached per app — that becomes the minute count.
+    // DeviceActivityCenter allows at most 20 monitored activities. Each activity
+    // tracks `groupSize` apps, so this caps how many apps can be tracked.
+    static let groupSize = 2
+    static let maxActivities = 20
+    static var maxTrackedApps: Int { groupSize * maxActivities }
+
+    // Minute thresholds per app. Usage is recorded as the highest one reached,
+    // so finer steps mean more accurate minutes (24 × 2 apps = 48 events/activity).
+    static let thresholds = [1, 2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 60,
+                             75, 90, 105, 120, 150, 180, 210, 240, 300, 360, 420, 480]
+
     func setupAppTracking(selection: FamilyActivitySelection, names: [String]) {
         let newTokenSet = selection.applicationTokens
         guard !newTokenSet.isEmpty else { return }
@@ -68,7 +79,8 @@ final class ScreenTimeService {
         // minutes) stable for apps that remain selected.
         let retained = oldTokens.filter { newTokenSet.contains($0) }
         let added = newTokenSet.subtracting(oldTokens)
-        let tokens = retained + Array(added)
+        let tokens = Array((retained + Array(added)).prefix(Self.maxTrackedApps))
+        TokenCategoryStore.ensureEntries(for: tokens)
 
         // Persist tokens, fallback display names, and count.
         if let data = try? JSONEncoder().encode(tokens) {
@@ -98,12 +110,11 @@ final class ScreenTimeService {
         }
 
         // Stop any existing tracking activities.
-        let old = (0..<5).map { DeviceActivityName("tracking-\($0)") }
+        let old = (0..<Self.maxActivities).map { DeviceActivityName("tracking-\($0)") }
         deviceActivityCenter.stopMonitoring(old)
 
-        // Minute thresholds: gives ≤12 events per app, 48 per group (under limit).
-        let thresholds = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120]
-        let groupSize = 4
+        let thresholds = Self.thresholds
+        let groupSize = Self.groupSize
         let schedule = DeviceActivitySchedule(
             intervalStart: DateComponents(hour: 0, minute: 0),
             intervalEnd: DateComponents(hour: 23, minute: 59),
@@ -134,7 +145,7 @@ final class ScreenTimeService {
     }
 
     func stopMonitoring() {
-        let names = (0...4).map { DeviceActivityName("tracking-\($0)") } + [.daily]
+        let names = (0..<Self.maxActivities).map { DeviceActivityName("tracking-\($0)") } + [.daily]
             + (0...23).map { DeviceActivityName.hour($0) }
         deviceActivityCenter.stopMonitoring(names)
     }

@@ -20,21 +20,15 @@ final class SpentUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Start Free Trial"].waitForExistence(timeout: 5))
     }
 
-    func testStartFreeTrialAdvancesToSignIn() {
+    func testStartFreeTrialAdvancesToRateSetup() {
         app.buttons["Start Free Trial"].tap()
-        XCTAssertTrue(app.buttons["Use email instead"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Set your rate"].waitForExistence(timeout: 3))
     }
 
     func testSignInWithAppleButtonExists() {
         app.buttons["Start Free Trial"].tap()
+        app.buttons["Continue"].tap()
         XCTAssertTrue(app.buttons.matching(identifier: "Sign in with Apple").firstMatch.waitForExistence(timeout: 3))
-    }
-
-    func testEmailAuthFlowOpens() {
-        app.buttons["Start Free Trial"].tap()
-        app.buttons["Use email instead"].tap()
-        XCTAssertTrue(app.textFields["Email"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.secureTextFields["Password"].waitForExistence(timeout: 3))
     }
 
     func testSettingsGearVisible() throws {

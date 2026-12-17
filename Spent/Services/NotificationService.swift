@@ -17,35 +17,41 @@ final class NotificationService {
         }
     }
 
-    // Schedule daily receipt notification
-    func scheduleDailyNotification(receipt: DailyReceipt, at time: DateComponents) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["daily-receipt"])
+    // Daily nudge at the user's chosen time. The body is generic on purpose:
+    // the real numbers live in the receipt, which only the app can draw.
+    func scheduleDailyReminder(hour: Int, minute: Int) {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["daily-receipt"])
 
         let content = UNMutableNotificationContent()
         content.title = "Your daily receipt is ready"
-        content.body = dailyNotificationBody(for: receipt)
+        content.body = "See what your screen time cost you today."
         content.sound = .default
 
-        let trigger = UNCalendarNotificationTrigger(dateMatching: time, repeats: true)
-        let request = UNNotificationRequest(identifier: "daily-receipt", content: content, trigger: trigger)
-        UNUserNotificationCenter.current().add(request)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: hour, minute: minute), repeats: true)
+        center.add(UNNotificationRequest(identifier: "daily-receipt", content: content, trigger: trigger))
+        scheduledTime = DateComponents(hour: hour, minute: minute)
     }
 
-    // Schedule weekly summary
-    func scheduleWeeklySummary(totalSpent: Double, totalInvested: Double) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["weekly-summary"])
+    // Sunday-morning weekly summary nudge.
+    func scheduleWeeklyReminder() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["weekly-summary"])
 
         let content = UNMutableNotificationContent()
         content.title = "Your weekly receipt is ready"
-        content.body = String(format: "Weekly receipt ready. $%.2f spent, $%.2f invested.", totalSpent, totalInvested)
+        content.body = "Open Spent to see where your week went."
         content.sound = .default
 
         var components = DateComponents()
         components.weekday = 1 // Sunday
         components.hour = 8
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        let request = UNNotificationRequest(identifier: "weekly-summary", content: content, trigger: trigger)
-        UNUserNotificationCenter.current().add(request)
+        center.add(UNNotificationRequest(identifier: "weekly-summary", content: content, trigger: trigger))
+    }
+
+    func cancelAll() {
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
     // Send streak milestone notification
@@ -53,20 +59,11 @@ final class NotificationService {
         let content = UNMutableNotificationContent()
         content.title = "Streak milestone!"
         content.body = "\(days) days in profit. Keep it up."
-        content.sound = UNNotificationSound(named: UNNotificationSoundName("success.caf"))
+        content.sound = .default
 
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
         let request = UNNotificationRequest(identifier: "streak-\(days)", content: content, trigger: trigger)
         UNUserNotificationCenter.current().add(request)
     }
 
-    private func dailyNotificationBody(for receipt: DailyReceipt) -> String {
-        let net = receipt.netTotal
-        let topApp = receipt.spentApps.sorted { $0.minutes > $1.minutes }.first?.displayName ?? "your apps"
-        if net > 0 {
-            return String(format: "You spent $%.2f today. %@ took most of it.", net, topApp)
-        } else {
-            return String(format: "You earned $%.2f today. Great work!", abs(net))
-        }
-    }
 }

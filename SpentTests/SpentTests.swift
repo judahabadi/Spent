@@ -84,4 +84,50 @@ final class SpentTests: XCTestCase {
         let rate = CalculationEngine.deriveHourlyRate(wage: 160.0, hoursPerPeriod: 8.0)
         XCTAssertEqual(rate, 20.0, accuracy: 0.001)
     }
+
+    // MARK: - Settings → hourly rate
+
+    func testSettingsHourlyRate_usesWageAndPeriod() {
+        var settings = SpentSettings()
+        settings.userMode = .standard(hourlyRate: 0)
+        settings.wage = 160
+        settings.ratePeriod = .daily
+        XCTAssertEqual(settings.hourlyRate, 20.0, accuracy: 0.001)
+        settings.ratePeriod = .hourly
+        XCTAssertEqual(settings.hourlyRate, 160.0, accuracy: 0.001)
+    }
+
+    func testSettingsHourlyRate_studentIsZero() {
+        var settings = SpentSettings()
+        settings.userMode = .student(currentGPA: 3.5, scale: .us)
+        XCTAssertEqual(settings.hourlyRate, 0)
+    }
+
+    // MARK: - Threshold store
+
+    func testDayStampRoundTrip() {
+        let date = Calendar.current.date(from: DateComponents(year: 2026, month: 3, day: 9))!
+        let stamp = ThresholdDataStore.dayStamp(date)
+        XCTAssertEqual(stamp, "2026-03-09")
+        XCTAssertEqual(ThresholdDataStore.date(fromStamp: stamp), date)
+        XCTAssertNil(ThresholdDataStore.date(fromStamp: "garbage"))
+    }
+
+    func testReceiptFromMinutes_skipsZeroAndDefaultsToSpent() {
+        var settings = SpentSettings()
+        settings.wage = 60
+        settings.ratePeriod = .hourly
+        let receipt = ThresholdDataStore.receipt(minutes: [30, 0, 15], date: .now, settings: settings, tokens: [])
+        XCTAssertEqual(receipt.apps.count, 2)
+        XCTAssertTrue(receipt.apps.allSatisfy { $0.category == .spent })
+        XCTAssertEqual(receipt.spentCost, 45.0, accuracy: 0.001)
+        XCTAssertFalse(receipt.isProfitDay)
+    }
+
+    func testThresholdsAreAscendingAndFitEventBudget() {
+        let t = ScreenTimeService.thresholds
+        XCTAssertEqual(t, t.sorted())
+        XCTAssertEqual(Set(t).count, t.count)
+        XCTAssertLessThanOrEqual(t.count * ScreenTimeService.groupSize, 50)
+    }
 }

@@ -31,6 +31,14 @@ struct SpentEntry: TimelineEntry {
     )
 }
 
+extension SpentEntry {
+    // Shown before the user has picked apps — never fake numbers.
+    static let empty = SpentEntry(
+        date: .now, spentCost: 0, investedCredit: 0, netTotal: 0,
+        topOffender: "Open Spent to start", streak: 0, isDegraded: false, weeklyData: []
+    )
+}
+
 // Timeline provider — reads from shared App Group
 struct SpentProvider: TimelineProvider {
     func placeholder(in context: Context) -> SpentEntry { .placeholder }
@@ -46,31 +54,74 @@ struct SpentProvider: TimelineProvider {
         completion(Timeline(entries: [entry], policy: .after(next)))
     }
 
+    // Computes today's totals live from the per-app threshold counters written by
+    // SpentActivityMonitor (which also reloads this widget as they change), using
+    // the categories and hourly rate the app publishes to the App Group.
+    // Note: the widget can't show app names — Screen Time tokens only render in
+    // the app and its report extension — so "top offender" is shown as time.
     private func loadEntry() -> SpentEntry {
-        let defaults = UserDefaults(suiteName: "group.app.spent")
-        guard let data = defaults?.data(forKey: "today.receipt"),
-              let receipt = try? JSONDecoder().decode(DailyReceipt.self, from: data) else {
-            return .placeholder
+        guard let defaults = UserDefaults(suiteName: "group.app.spent"),
+              defaults.integer(forKey: "spent.apps.count") > 0 else {
+            return .empty
         }
 
-        let subscribed = defaults?.bool(forKey: "isSubscribed") ?? false
-        let streak = defaults?.integer(forKey: "currentStreak") ?? 0
+        let count = defaults.integer(forKey: "spent.apps.count")
+        let isToday = defaults.string(forKey: "spent.threshold.resetDay") == Self.dayStamp(.now)
+        let categories = (defaults.array(forKey: "spent.widget.categories") as? [String]) ?? []
+        let rate = defaults.double(forKey: "spent.widget.hourlyRate")
 
-        let topOffender = receipt.spentApps
-            .sorted { $0.minutes > $1.minutes }
-            .first?.displayName ?? "—"
+        var spentMinutes = 0
+        var investedMinutes = 0
+        var topSpent = 0
+        if isToday {
+            for i in 0..<count {
+                let m = defaults.integer(forKey: "spent.threshold.app\(i)")
+                let category = i < categories.count ? categories[i] : "Spent"
+                if category == "Spent" {
+                    spentMinutes += m
+                    topSpent = max(topSpent, m)
+                } else if category == "Invested" {
+                    investedMinutes += m
+                }
+            }
+        }
+
+        let spentCost = Double(spentMinutes) / 60.0 * rate
+        let investedCredit = Double(investedMinutes) / 60.0 * rate
+
+        var weekly: [SpentEntry.DailyTotal] = []
+        if let data = defaults.data(forKey: "spent.widget.week"),
+           let days = try? JSONDecoder().decode([WidgetDay].self, from: data) {
+            weekly = days.map { SpentEntry.DailyTotal(date: $0.date, net: $0.net) }
+        }
 
         return SpentEntry(
             date: .now,
-            spentCost: receipt.spentCost,
-            investedCredit: receipt.investedCredit,
-            netTotal: receipt.netTotal,
-            topOffender: topOffender,
-            streak: streak,
-            isDegraded: !subscribed,
-            weeklyData: []
+            spentCost: spentCost,
+            investedCredit: investedCredit,
+            netTotal: spentCost - investedCredit,
+            topOffender: topSpent > 0 ? Self.duration(topSpent) + " on one app" : "—",
+            streak: defaults.integer(forKey: "currentStreak"),
+            isDegraded: defaults.bool(forKey: "spent.isDegraded"),
+            weeklyData: weekly
         )
     }
+
+    private static func dayStamp(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    private static func duration(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+}
+
+// Must match WidgetDay in the main app (AppViewModel.swift).
+struct WidgetDay: Codable {
+    var date: Date
+    var net: Double
 }
 
 // MARK: - Widget
@@ -182,7 +233,7 @@ struct SpentWidgetEntryView: View {
 
                     // Right: top offender + streak
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("TOP OFFENDER")
+                        Text("BIGGEST DRAIN")
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .foregroundStyle(.secondary)
                         Text(entry.topOffender)
@@ -279,30 +330,3 @@ struct SpentWidgetEntryView: View {
         String(format: "$%.2f", amount)
     }
 }
-
-// Shared model stubs needed by widget extension
-struct DailyReceipt: Codable {
-    var id: UUID
-    var date: Date
-    var apps: [AppUsage]
-    var hourlyRate: Double
-
-    var spentApps: [AppUsage] { apps.filter { $0.category == .spent } }
-    var investedApps: [AppUsage] { apps.filter { $0.category == .invested } }
-
-    var spentCost: Double { spentApps.reduce(0) { $0 + $1.cost(hourlyRate: hourlyRate) } }
-    var investedCredit: Double { investedApps.reduce(0) { $0 + $1.cost(hourlyRate: hourlyRate) } }
-    var netTotal: Double { spentCost - investedCredit }
-}
-
-struct AppUsage: Codable {
-    var id: UUID
-    var bundleID: String
-    var displayName: String
-    var minutes: Int
-    var category: AppCategory
-
-    func cost(hourlyRate: Double) -> Double { (Double(minutes) / 60.0) * hourlyRate }
-}
-
-enum AppCategory: String, Codable { case spent, invested, neutral }
