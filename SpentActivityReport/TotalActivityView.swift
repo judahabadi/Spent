@@ -1,6 +1,16 @@
 import Foundation
 import DeviceActivity
+import FamilyControls
+import ManagedSettings
 import SwiftUI
+
+// The receipt is drawn HERE, inside the report extension.
+//
+// Apple sandboxes DeviceActivityReport extensions: they can READ the App Group
+// (settings, categories, subscription state) but nothing they write ever reaches
+// the host app. So the extension can't hand usage numbers back to the app — it
+// has to render the receipt itself. The host app just embeds this view with a
+// DeviceActivityReport(.totalActivity, filter:) for the selected period.
 
 // MARK: - Context identifier
 
@@ -19,103 +29,82 @@ struct TotalActivityReport: DeviceActivityReportScene {
     }
 
     struct ReceiptConfiguration {
-        var appUsages: [AppUsage] = []
-        var settings: SpentSettings = SpentSettings()
+        var apps: [ReportApp] = []
+        var settings = SpentSettings()
+        var isDegraded = false
+        var periodStart: Date = .now
+        var dayCount = 1
     }
 
     func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> ReceiptConfiguration {
-        // Write proof-of-life BEFORE touching data so we know the process launched
-        // even if the async data iteration hangs or the app group is misconfigured.
-        let ud = UserDefaults(suiteName: "group.app.spent")
-        let n = (ud?.integer(forKey: "spent.diag.calls") ?? 0) + 1
-        ud?.set(n, forKey: "spent.diag.calls")
-        ud?.set(Date.now.timeIntervalSince1970, forKey: "spent.diag.ts")
-        ud?.synchronize()
-
-        // Also write a plain file so the main app can detect the extension ran
-        // even if UserDefaults cross-process sync is delayed.
-        if let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.app.spent"
-        ) {
-            let aliveData = "\(n)|\(Date.now.timeIntervalSince1970)".data(using: .utf8)
-            try? aliveData?.write(
-                to: containerURL.appendingPathComponent("ext-alive.txt"),
-                options: .atomicWrite
-            )
-        }
-
-        var totals: [String: (displayName: String, minutes: Int)] = [:]
-
-        func accumulate(bundleID: String, displayName: String, duration: TimeInterval) {
-            let minutes = Int(duration / 60)
-            guard minutes > 0 else { return }
-            if let existing = totals[bundleID] {
-                totals[bundleID] = (existing.displayName, existing.minutes + minutes)
-            } else {
-                totals[bundleID] = (displayName, minutes)
-            }
-        }
+        let classifier = ReportClassifier.load()
+        var totals: [String: ReportApp] = [:]
+        var earliest: Date?
+        var latest: Date?
 
         for await activityData in data {
             for await segment in activityData.activitySegments {
+                let interval = segment.dateInterval
+                earliest = min(earliest ?? interval.start, interval.start)
+                latest = max(latest ?? interval.end, interval.end)
                 for await categoryActivity in segment.categories {
                     for await appActivity in categoryActivity.applications {
-                        let bundleID = appActivity.application.bundleIdentifier ?? "unknown"
-                        let name = appActivity.application.localizedDisplayName ?? bundleID
-                        accumulate(bundleID: bundleID, displayName: name, duration: appActivity.totalActivityDuration)
+                        let seconds = appActivity.totalActivityDuration
+                        guard seconds > 0 else { continue }
+                        let app = appActivity.application
+                        let bundleID = app.bundleIdentifier ?? "unknown"
+                        let key = bundleID == "unknown"
+                            ? (app.localizedDisplayName ?? UUID().uuidString)
+                            : bundleID
+                        if var existing = totals[key] {
+                            existing.seconds += seconds
+                            totals[key] = existing
+                        } else {
+                            totals[key] = ReportApp(
+                                id: key,
+                                bundleID: bundleID,
+                                name: app.localizedDisplayName ?? bundleID,
+                                token: app.token,
+                                seconds: seconds,
+                                category: classifier.classify(token: app.token, bundleID: bundleID)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        let settings = SpentSettings.load()
-        let appUsages = totals.map { bundleID, info in
-            AppUsage(
-                id: UUID(),
-                bundleID: bundleID,
-                displayName: info.displayName,
-                minutes: info.minutes,
-                category: CategoryClassifier.classify(bundleID: bundleID)
-            )
-        }
+        let start = earliest ?? Calendar.current.startOfDay(for: .now)
+        let span = (latest ?? .now).timeIntervalSince(start)
+        let days = max(1, Int((span / 86_400).rounded(.up)))
+        let defaults = UserDefaults(suiteName: "group.app.spent")
 
-        // Write to App Group container. Two formats for maximum reliability:
-        // 1. apps-simple.json — pure primitives, no Codable complexity. Primary read path.
-        // 2. today.receipt   — full JSON, secondary fallback.
-        if let containerURL = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.app.spent"
-        ) {
-            let simpleApps = appUsages.map {
-                SimpleApp(b: $0.bundleID, n: $0.displayName, m: $0.minutes, c: $0.category.rawValue)
-            }
-            if let simpleData = try? JSONEncoder().encode(simpleApps) {
-                try? simpleData.write(
-                    to: containerURL.appendingPathComponent("apps-simple.json"),
-                    options: .atomicWrite
-                )
-            }
-            let receipt = DailyReceipt(
-                id: UUID(), date: Date.now, apps: appUsages,
-                hourlyRate: settings.hourlyRate, mode: settings.userMode
-            )
-            if let receiptData = try? JSONEncoder().encode(receipt) {
-                try? receiptData.write(
-                    to: containerURL.appendingPathComponent("today.receipt"),
-                    options: .atomicWrite
-                )
-            }
-        }
-
-        return ReceiptConfiguration(appUsages: appUsages, settings: settings)
+        return ReceiptConfiguration(
+            apps: totals.values.filter { $0.minutes > 0 },
+            settings: SpentSettings.load(),
+            isDegraded: defaults?.bool(forKey: "spent.isDegraded") ?? false,
+            periodStart: start,
+            dayCount: days
+        )
     }
 }
 
-// Minimal struct for cross-process transfer — only primitives, no associated-value enums.
-private struct SimpleApp: Codable {
-    var b: String // bundleID
-    var n: String // displayName
-    var m: Int    // minutes
-    var c: String // category rawValue
+struct ReportApp: Identifiable {
+    var id: String
+    var bundleID: String
+    var name: String
+    var token: ApplicationToken?
+    var seconds: TimeInterval
+    var category: AppCategory
+
+    var minutes: Int { Int(seconds / 60) }
+
+    func cost(hourlyRate: Double) -> Double { (Double(minutes) / 60.0) * hourlyRate }
+
+    var formattedDuration: String {
+        let h = minutes / 60, m = minutes % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
 }
 
 // MARK: - View
@@ -123,114 +112,163 @@ private struct SimpleApp: Codable {
 struct TotalActivityView: View {
     let configuration: TotalActivityReport.ReceiptConfiguration
 
-    // iOS only launches a DeviceActivityReport extension while its view is
-    // genuinely visible and rendering real (non-clear) content. So this renders a
-    // small, on-brand summary line — it keeps the extension alive (which writes
-    // exact per-app usage to the App Group for the receipt) while looking
-    // intentional rather than hidden.
+    private var rate: Double { configuration.settings.hourlyRate }
+    private var isStudent: Bool { configuration.settings.userMode.isStudent }
+    private var degraded: Bool { configuration.isDegraded }
+
+    private func apps(_ category: AppCategory) -> [ReportApp] {
+        configuration.apps.filter { $0.category == category }.sorted { $0.seconds > $1.seconds }
+    }
+    private func minutes(_ category: AppCategory) -> Int {
+        apps(category).reduce(0) { $0 + $1.minutes }
+    }
+    private var spentCost: Double { apps(.spent).reduce(0) { $0 + $1.cost(hourlyRate: rate) } }
+    private var investedCredit: Double { apps(.invested).reduce(0) { $0 + $1.cost(hourlyRate: rate) } }
+    private var net: Double { spentCost - investedCredit }
+    private var gpaImpact: Double {
+        Double(max(0, minutes(.spent) - minutes(.invested))) / 60.0 * 0.152
+    }
+
     var body: some View {
-        let total = configuration.appUsages.reduce(0) { $0 + $1.minutes }
-        Text("TODAY · \(total / 60)h \(total % 60)m TRACKED")
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundColor(.secondary)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(.systemBackground))
-    }
-}
-
-// MARK: - Backfill (historical) report
-
-extension DeviceActivityReport.Context {
-    static let backfill = Self("backfill")
-}
-
-// Per-day usage harvested from the historical (daily-segmented) filter.
-struct BackfillDay: Codable {
-    var date: TimeInterval     // start-of-day epoch
-    var apps: [BackfillApp]
-}
-
-struct BackfillApp: Codable {
-    var b: String // bundleID
-    var n: String // displayName
-    var m: Int    // minutes
-    var c: String // category rawValue
-}
-
-struct BackfillReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .backfill
-    let content: ([BackfillDay]) -> BackfillSummaryView
-
-    init(@ViewBuilder content: @escaping ([BackfillDay]) -> BackfillSummaryView) {
-        self.content = content
+        ScrollView {
+            VStack(spacing: 0) {
+                header
+                Divider()
+                if configuration.apps.isEmpty {
+                    Text("NO SCREEN TIME YET")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 24)
+                }
+                section("SPENT", apps(.spent), sign: "")
+                section("INVESTED", apps(.invested), sign: "-")
+                section("NEUTRAL", apps(.neutral), sign: nil)
+                Divider()
+                totals
+            }
+            .background(Color(.secondarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 2))
+            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(.separator), lineWidth: 0.5))
+            .padding(.horizontal, 20)
+            .padding(.bottom, 24)
+        }
+        .background(Color(.systemBackground))
     }
 
-    func makeConfiguration(representing data: DeviceActivityResults<DeviceActivityData>) async -> [BackfillDay] {
-        let cal = Calendar.current
-        // day start-of-day -> bundleID -> (name, minutes)
-        var days: [Date: [String: (name: String, minutes: Int)]] = [:]
+    private var header: some View {
+        VStack(spacing: 4) {
+            Text("SPENT")
+                .font(.system(size: 22, weight: .bold, design: .monospaced))
+            Text(subtitle)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 16)
+    }
 
-        for await activityData in data {
-            for await segment in activityData.activitySegments {
-                let day = cal.startOfDay(for: segment.dateInterval.start)
-                for await category in segment.categories {
-                    for await app in category.applications {
-                        let minutes = Int(app.totalActivityDuration / 60)
-                        guard minutes > 0 else { continue }
-                        let bundleID = app.application.bundleIdentifier ?? "unknown"
-                        let name = app.application.localizedDisplayName ?? bundleID
-                        var dayMap = days[day] ?? [:]
-                        if let existing = dayMap[bundleID] {
-                            dayMap[bundleID] = (existing.name, existing.minutes + minutes)
-                        } else {
-                            dayMap[bundleID] = (name, minutes)
-                        }
-                        days[day] = dayMap
-                    }
+    private var subtitle: String {
+        if configuration.dayCount <= 1 {
+            return configuration.periodStart.formatted(date: .complete, time: .omitted).uppercased()
+        }
+        return "LAST \(configuration.dayCount) DAYS"
+    }
+
+    @ViewBuilder
+    private func section(_ title: String, _ list: [ReportApp], sign: String?) -> some View {
+        if !list.isEmpty {
+            Text(title)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            ForEach(list) { app in
+                lineItem(app, sign: sign)
+            }
+        }
+    }
+
+    private func lineItem(_ app: ReportApp, sign: String?) -> some View {
+        HStack {
+            appLabel(app)
+                .font(.system(size: 11, design: .monospaced))
+                .lineLimit(1)
+            Spacer()
+            Text(app.formattedDuration)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 60, alignment: .trailing)
+            if let sign, !isStudent {
+                if degraded {
+                    Text("$--.--")
+                        .font(.system(size: 11, design: .monospaced))
+                        .blur(radius: 3)
+                        .frame(width: 70, alignment: .trailing)
+                } else {
+                    Text(sign + currency(app.cost(hourlyRate: rate)))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(sign == "-" ? .green : .primary)
+                        .frame(width: 70, alignment: .trailing)
                 }
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
 
-        let result: [BackfillDay] = days.map { day, apps in
-            BackfillDay(
-                date: day.timeIntervalSince1970,
-                apps: apps.map { bundleID, info in
-                    BackfillApp(
-                        b: bundleID,
-                        n: info.name,
-                        m: info.minutes,
-                        c: CategoryClassifier.classify(bundleID: bundleID).rawValue
-                    )
-                }
-            )
-        }.sorted { $0.date < $1.date }
+    @ViewBuilder
+    private func appLabel(_ app: ReportApp) -> some View {
+        if let token = app.token {
+            Label(token).labelStyle(.titleAndIcon)
+        } else {
+            Text(app.name.uppercased())
+        }
+    }
 
-        // Persist for the host app to read back.
-        if let url = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.app.spent"
-        ) {
-            if let encoded = try? JSONEncoder().encode(result) {
-                try? encoded.write(
-                    to: url.appendingPathComponent("backfill.json"),
-                    options: .atomicWrite
-                )
+    @ViewBuilder
+    private var totals: some View {
+        VStack(spacing: 0) {
+            if isStudent {
+                totalRow("TIME SPENT", value: duration(minutes(.spent)), color: .primary)
+                totalRow("TIME INVESTED", value: duration(minutes(.invested)), color: .green)
+                Divider().padding(.vertical, 6)
+                totalRow("GPA IMPACT",
+                         value: degraded ? "--.--" : String(format: "-%.2f", gpaImpact),
+                         color: gpaImpact > 0 ? .red : .green, bold: true)
+            } else {
+                totalRow("SUBTOTAL SPENT", value: degraded ? "$--.--" : currency(spentCost), color: .primary)
+                totalRow("INVESTED CREDIT", value: degraded ? "$--.--" : "-" + currency(investedCredit), color: .green)
+                Divider().padding(.vertical, 6)
+                totalRow(net <= 0 ? "YOU EARNED" : "TOTAL DUE",
+                         value: degraded ? "$--.--" : (net <= 0 ? "+" + currency(abs(net)) : currency(net)),
+                         color: net <= 0 ? .green : .red, bold: true)
             }
         }
-        UserDefaults(suiteName: "group.app.spent")?
-            .set(Date.now.timeIntervalSince1970, forKey: "spent.backfill.ts")
-
-        return result
+        .padding(.vertical, 12)
     }
-}
 
-struct BackfillSummaryView: View {
-    let days: [BackfillDay]
-    var body: some View {
-        Text("Imported \(days.count) days")
-            .font(.system(size: 11, weight: .heavy, design: .monospaced))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.blue)
+    private func totalRow(_ label: String, value: String, color: Color, bold: Bool = false) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value)
+                .foregroundStyle(color)
+                .blur(radius: degraded ? 3 : 0)
+        }
+        .font(.system(size: bold ? 13 : 11, weight: bold ? .bold : .regular, design: .monospaced))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+    }
+
+    private func currency(_ value: Double) -> String {
+        value.formatted(.currency(code: Locale.current.currency?.identifier ?? "USD"))
+    }
+
+    private func duration(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
     }
 }
 
@@ -243,22 +281,6 @@ enum AppCategory: String, Codable, CaseIterable {
     case neutral = "Neutral"
 }
 
-struct AppUsage: Identifiable, Codable {
-    var id: UUID
-    var bundleID: String
-    var displayName: String
-    var minutes: Int
-    var category: AppCategory
-}
-
-struct DailyReceipt: Codable {
-    var id: UUID
-    var date: Date
-    var apps: [AppUsage]
-    var hourlyRate: Double
-    var mode: UserMode
-}
-
 enum GPAScale: Double, Codable, CaseIterable {
     case us = 4.0
     case au = 7.0
@@ -268,6 +290,11 @@ enum GPAScale: Double, Codable, CaseIterable {
 enum UserMode: Codable, Equatable {
     case standard(hourlyRate: Double)
     case student(currentGPA: Double, scale: GPAScale)
+
+    var isStudent: Bool {
+        if case .student = self { return true }
+        return false
+    }
 }
 
 struct SpentSettings: Codable {
@@ -275,18 +302,15 @@ struct SpentSettings: Codable {
     var ratePeriod: RatePeriod = .hourly
     var userMode: UserMode = .standard(hourlyRate: 20.0)
 
+    // Must match SpentSettings.hourlyRate in the main app.
     var hourlyRate: Double {
-        switch userMode {
-        case .standard(let rate): return rate
-        case .student: return 0
-        }
+        guard !userMode.isStudent, ratePeriod.hours > 0 else { return 0 }
+        return wage / ratePeriod.hours
     }
-
-    private static let key = "spent.settings"
 
     static func load() -> SpentSettings {
         let defaults = UserDefaults(suiteName: "group.app.spent")
-        guard let data = defaults?.data(forKey: key),
+        guard let data = defaults?.data(forKey: "spent.settings"),
               let settings = try? JSONDecoder().decode(SpentSettings.self, from: data) else {
             return SpentSettings()
         }
@@ -304,24 +328,47 @@ struct SpentSettings: Codable {
     }
 }
 
-// MARK: - CategoryClassifier
-// Do NOT use categoryActivity.category.localizedDisplayName — ManagedSettings property,
-// crashes for individual (non-family) authorization. Use bundle ID patterns instead.
+// Must match TokenCategory in the main app (CategoryClassifier.swift).
+struct TokenCategory: Codable {
+    var token: ApplicationToken
+    var category: AppCategory
+}
 
-struct CategoryClassifier: Codable {
-    var overrides: [String: AppCategory] = [:]
+// Category lookup, in priority order:
+// 1. per-app token override (set in the app's Categories screen / app picker)
+// 2. legacy bundle-ID override
+// 3. bundle-ID heuristic
+// Do NOT use categoryActivity.category.localizedDisplayName — crashes for
+// individual (non-family) authorization.
+struct ReportClassifier {
+    var tokenOverrides: [TokenCategory] = []
+    var bundleOverrides: [String: AppCategory] = [:]
 
-    static func classify(bundleID: String) -> AppCategory {
+    private struct LegacyOverrides: Codable { var overrides: [String: AppCategory] = [:] }
+
+    static func load() -> ReportClassifier {
         let defaults = UserDefaults(suiteName: "group.app.spent")
-        if let data = defaults?.data(forKey: "spent.categoryOverrides"),
-           let classifier = try? JSONDecoder().decode(CategoryClassifier.self, from: data),
-           let override = classifier.overrides[bundleID] {
-            return override
+        var c = ReportClassifier()
+        if let data = defaults?.data(forKey: "spent.categoryOverrides.tokens"),
+           let list = try? JSONDecoder().decode([TokenCategory].self, from: data) {
+            c.tokenOverrides = list
         }
-        return heuristic(bundleID: bundleID)
+        if let data = defaults?.data(forKey: "spent.categoryOverrides"),
+           let legacy = try? JSONDecoder().decode(LegacyOverrides.self, from: data) {
+            c.bundleOverrides = legacy.overrides
+        }
+        return c
     }
 
-    private static func heuristic(bundleID: String) -> AppCategory {
+    func classify(token: ApplicationToken?, bundleID: String) -> AppCategory {
+        if let token, let match = tokenOverrides.first(where: { $0.token == token }) {
+            return match.category
+        }
+        if let override = bundleOverrides[bundleID] { return override }
+        return Self.heuristic(bundleID: bundleID)
+    }
+
+    static func heuristic(bundleID: String) -> AppCategory {
         let id = bundleID.lowercased()
         let spent = ["facebook", "instagram", "twitter", "snapchat", "tiktok", "bytedance",
                      "reddit", "discord", "telegram", "whatsapp", "messenger",

@@ -1,4 +1,5 @@
 import Foundation
+import ManagedSettings
 
 // Classifies apps as Spent / Invested / Neutral.
 // System: preset defaults by Apple category, user can override per app.
@@ -59,4 +60,56 @@ struct CategoryClassifier: Codable {
         "business", "finance", "health", "fitness",
         "developer", "medical", "navigation", "utilities"
     ]
+}
+
+// MARK: - Per-app (token) categories
+
+
+// Must match TokenCategory in SpentActivityReport/TotalActivityView.swift.
+struct TokenCategory: Codable {
+    var token: ApplicationToken
+    var category: AppCategory
+}
+
+// Category per tracked app, keyed by its Screen Time token. Shared with the
+// report extension (which reads it to colour the receipt) via the App Group.
+// Tracked apps with no entry default to Spent.
+enum TokenCategoryStore {
+    private static let key = "spent.categoryOverrides.tokens"
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
+
+    static let defaultCategory: AppCategory = .spent
+
+    static func all() -> [TokenCategory] {
+        guard let data = suite?.data(forKey: key),
+              let list = try? JSONDecoder().decode([TokenCategory].self, from: data) else { return [] }
+        return list
+    }
+
+    static func category(for token: ApplicationToken) -> AppCategory {
+        all().first(where: { $0.token == token })?.category ?? defaultCategory
+    }
+
+    static func set(_ category: AppCategory, for token: ApplicationToken) {
+        var list = all().filter { $0.token != token }
+        list.append(TokenCategory(token: token, category: category))
+        save(list)
+    }
+
+    /// Gives every token without a stored category the default, so the app and
+    /// the report extension always agree.
+    static func ensureEntries(for tokens: [ApplicationToken]) {
+        var list = all()
+        var changed = false
+        for token in tokens where !list.contains(where: { $0.token == token }) {
+            list.append(TokenCategory(token: token, category: defaultCategory))
+            changed = true
+        }
+        if changed { save(list) }
+    }
+
+    private static func save(_ list: [TokenCategory]) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        suite?.set(data, forKey: key)
+    }
 }

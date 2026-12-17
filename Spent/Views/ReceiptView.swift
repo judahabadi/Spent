@@ -3,7 +3,6 @@ import SwiftUI
 struct ReceiptView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var showCalendar = false
-    @State private var categoryEditApp: AppUsage?
 
     var body: some View {
         GeometryReader { geo in
@@ -26,44 +25,41 @@ struct ReceiptView: View {
         .sheet(isPresented: Bindable(appVM).isShowingPaywall) {
             PaywallView()
         }
-        .confirmationDialog(
-            categoryEditApp?.displayName ?? "Category",
-            isPresented: Binding(get: { categoryEditApp != nil }, set: { if !$0 { categoryEditApp = nil } }),
-            titleVisibility: .visible
-        ) {
-            if let app = categoryEditApp {
-                ForEach(AppCategory.allCases, id: \.self) { cat in
-                    Button(cat.rawValue) {
-                        appVM.setCategory(cat, for: app)
-                        categoryEditApp = nil
-                    }
-                }
-                Button("Cancel", role: .cancel) { categoryEditApp = nil }
-            }
-        }
     }
 
     private var receiptPane: some View {
         VStack(spacing: 0) {
             headerBar
-            // Live report summary. This MUST stay visible: iOS only launches the
-            // DeviceActivityReport extension while its view is on-screen and
-            // rendering real content. Keeping it here keeps the extension running,
-            // which writes exact per-app minutes to the App Group for the receipt.
-            let tokens = Set(TrackedAppTokens.all())
-            if !tokens.isEmpty {
-                TodayReportView(tokens: tokens, refreshID: appVM.reportRefreshID)
-                    .frame(height: 28)
-            }
-            ScrollView {
-                VStack(spacing: 0) {
-                    periodToggle
-                    receiptCard
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 40)
-                }
-            }
+            periodToggle
+            // The receipt itself is drawn by the SpentActivityReport extension —
+            // the only place iOS lets exact Screen Time data be shown.
+            ReceiptReportView(period: appVM.selectedPeriod, refreshID: appVM.reportRefreshID)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            footer
         }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            if appVM.isDegraded {
+                Button { appVM.isShowingPaywall = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                        Text("UNLOCK YOUR RECEIPT")
+                    }
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(.primary)
+                    .foregroundStyle(Color(.systemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+                .padding(.horizontal, 20)
+            }
+            streakRow
+            trialBanner
+        }
+        .padding(.bottom, 12)
     }
 
     private var headerBar: some View {
@@ -112,138 +108,9 @@ struct ReceiptView: View {
         .padding(.bottom, 12)
     }
 
-    private var receiptCard: some View {
-        VStack(spacing: 0) {
-            receiptHeader
-            Divider()
-
-            if !appVM.displayedReceipt.spentApps.isEmpty {
-                sectionHeader("SPENT")
-                ForEach(appVM.displayedReceipt.spentApps.sorted { $0.minutes > $1.minutes }) { app in
-                    lineItem(app: app, isInvested: false)
-                        .contentShape(Rectangle())
-                        .onTapGesture { categoryEditApp = app }
-                }
-            }
-
-            if !appVM.displayedReceipt.investedApps.isEmpty {
-                sectionHeader("INVESTED")
-                ForEach(appVM.displayedReceipt.investedApps.sorted { $0.minutes > $1.minutes }) { app in
-                    lineItem(app: app, isInvested: true)
-                        .contentShape(Rectangle())
-                        .onTapGesture { categoryEditApp = app }
-                }
-            }
-
-            if !appVM.displayedReceipt.neutralApps.isEmpty {
-                sectionHeader("NEUTRAL")
-                ForEach(appVM.displayedReceipt.neutralApps.sorted { $0.minutes > $1.minutes }) { app in
-                    neutralLineItem(app: app)
-                        .contentShape(Rectangle())
-                        .onTapGesture { categoryEditApp = app }
-                }
-            }
-
-            Divider()
-            totalsSection
-        }
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 2))
-        .overlay(
-            RoundedRectangle(cornerRadius: 2)
-                .stroke(Color(.separator), lineWidth: 0.5)
-        )
-    }
-
-    private var receiptHeader: some View {
-        VStack(spacing: 4) {
-            Text("SPENT")
-                .font(.system(size: 22, weight: .bold, design: .monospaced))
-            Text(periodSubtitle)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
-    }
-
-    private var periodSubtitle: String {
-        switch appVM.selectedPeriod {
-        case .daily:   return appVM.selectedDate.formatted(date: .complete, time: .omitted).uppercased()
-        case .weekly:  return "LAST 7 DAYS"
-        case .monthly: return "LAST 30 DAYS"
-        case .yearly:  return "LAST 365 DAYS"
-        }
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-    }
-
-    private func lineItem(app: AppUsage, isInvested: Bool) -> some View {
-        HStack {
-            AppLabel(app: app)
-                .font(.system(size: 11, design: .monospaced))
-                .lineLimit(1)
-            Spacer()
-            Text(app.formattedDuration)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .frame(width: 60, alignment: .trailing)
-
-            if appVM.isDegraded {
-                Text("$--.--")
-                    .font(.system(size: 11, design: .monospaced))
-                    .blur(radius: 3)
-                    .overlay(Image(systemName: "lock.fill").font(.system(size: 8)))
-                    .frame(width: 70, alignment: .trailing)
-            } else {
-                let cost = app.cost(hourlyRate: appVM.displayedReceipt.hourlyRate)
-                Text(isInvested ? "-\(CalculationEngine.formatCurrency(cost))" : CalculationEngine.formatCurrency(cost))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(isInvested ? .green : .primary)
-                    .frame(width: 70, alignment: .trailing)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-    }
-
-    private func neutralLineItem(app: AppUsage) -> some View {
-        HStack {
-            AppLabel(app: app)
-                .font(.system(size: 11, design: .monospaced))
-                .lineLimit(1)
-            Spacer()
-            Text(app.formattedDuration)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-    }
-
-    private var totalsSection: some View {
-        VStack(spacing: 0) {
-            totalRow(label: "SUBTOTAL SPENT", value: appVM.displayedReceipt.spentCost, negative: false)
-            totalRow(label: "INVESTED CREDIT", value: appVM.displayedReceipt.investedCredit, negative: true)
-            Divider().padding(.vertical, 6)
-            netTotalRow
-            streakRow
-            trialBanner
-        }
-        .padding(.vertical, 12)
-    }
-
     @ViewBuilder
     private var trialBanner: some View {
-        if !appVM.storeKit.isSubscribed, let trialStart = appVM.settings.trialStartDate {
+        if !appVM.storeKit.isSubscribed, let trialStart = appVM.trialStartDate {
             let daysUsed = Calendar.current.dateComponents([.day], from: trialStart, to: .now).day ?? 0
             let daysLeft = max(0, 7 - daysUsed)
             if daysLeft > 0 {
@@ -257,52 +124,6 @@ struct ReceiptView: View {
         }
     }
 
-    private func totalRow(label: String, value: Double, negative: Bool) -> some View {
-        HStack {
-            Text(label)
-                .font(.system(size: 11, design: .monospaced))
-            Spacer()
-            if appVM.isDegraded {
-                Text("$--.--")
-                    .font(.system(size: 11, design: .monospaced))
-                    .blur(radius: 3)
-            } else {
-                Text(negative ? "-\(CalculationEngine.formatCurrency(value))" : CalculationEngine.formatCurrency(value))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(negative ? .green : .primary)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 3)
-    }
-
-    private var netTotalRow: some View {
-        let net = appVM.displayedReceipt.netTotal
-        let isProfitDay = appVM.displayedReceipt.isProfitDay
-
-        return HStack {
-            Text(isProfitDay ? "YOU EARNED" : "TOTAL DUE")
-                .font(.system(size: 13, weight: .bold, design: .monospaced))
-            Spacer()
-            if appVM.isDegraded {
-                Button { appVM.isShowingPaywall = true } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock.fill").font(.system(size: 10))
-                        Text("$--.--")
-                    }
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.primary)
-                }
-            } else {
-                Text(isProfitDay ? "+\(CalculationEngine.formatCurrency(abs(net)))" : CalculationEngine.formatCurrency(net))
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isProfitDay ? .green : .red)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 4)
-    }
-
     private var streakRow: some View {
         HStack {
             Spacer()
@@ -311,7 +132,6 @@ struct ReceiptView: View {
                 .foregroundStyle(.secondary)
             Spacer()
         }
-        .padding(.top, 8)
     }
 
     private var statsPanel: some View {

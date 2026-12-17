@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import FamilyControls
+import ManagedSettings
+import WidgetKit
+import Security
 
 @Observable
 final class AppViewModel {
@@ -10,7 +13,10 @@ final class AppViewModel {
     var storeKit = StoreKitService()
     var notifications = NotificationService()
 
-    // Current display state
+    // Current display state.
+    // The on-screen receipt is drawn by the report extension (see ReceiptView).
+    // `todayReceipt` is the app's own estimate from the monitor's threshold
+    // counters; it drives streaks, history, the widget and notifications.
     var todayReceipt: DailyReceipt = .empty()
     var selectedPeriod: ReceiptPeriod = .daily
     var selectedDate: Date = .now
@@ -21,11 +27,13 @@ final class AppViewModel {
     var receiptHistory: [DailyReceipt] = []
     var reportRefreshID = UUID()
 
-    // Live update timers
     private var updateTimer: Timer?
-    private var intervalEndObserver: Timer?
-    private var extWatchTimer: Timer?
+    private var reportTimer: Timer?
     private var isInitializing = false
+    private var lastPublishedDegraded: Bool?
+
+    private static let suite = "group.app.spent"
+    private var shared: UserDefaults? { UserDefaults(suiteName: Self.suite) }
 
     // Observable mirror of the persisted tracked-app count so SwiftUI re-renders
     // (e.g. RootView switching away from AppSelectionView) when apps are saved.
@@ -35,7 +43,7 @@ final class AppViewModel {
     var needsAppSetup: Bool { trackedAppCount == 0 }
 
     func refreshTrackedAppCount() {
-        trackedAppCount = UserDefaults(suiteName: "group.app.spent")?.integer(forKey: "spent.apps.count") ?? 0
+        trackedAppCount = shared?.integer(forKey: "spent.apps.count") ?? 0
     }
 
     func initialize() async {
@@ -43,163 +51,198 @@ final class AppViewModel {
         isInitializing = true
         defer { isInitializing = false }
         await screenTime.requestAuthorization()
-        if auth.isSignedIn {
-            if settings.trialStartDate == nil {
-                updateSettings { $0.trialStartDate = Date.now }
-            }
+        await auth.verifyAppleCredential()
+        guard auth.isSignedIn else { return }
+
+        if TrialStore.startDate == nil { TrialStore.startDate = .now }
+        migrateMonitoringIfNeeded()
+        if let local = loadLocalStreak() {
+            streak = local
+        } else {
             streak = await cloudKit.fetchStreak()
-            loadHistory()
-            await loadTodayReceipt()
-            startLiveUpdates()
         }
+        loadHistory()
+        if receiptHistory.isEmpty { await restoreHistoryFromCloud() }
+        await scoreArchivedDays()
+        await loadTodayReceipt()
+        await setUpNotifications()
+        startLiveUpdates()
     }
+
+    // MARK: - Subscription state
+
+    var trialStartDate: Date? { TrialStore.startDate }
 
     var isDegraded: Bool {
         if storeKit.isSubscribed || storeKit.isTrialing { return false }
-        guard let trialStart = settings.trialStartDate else { return true }
+        guard let trialStart = TrialStore.startDate else { return true }
         let days = Calendar.current.dateComponents([.day], from: trialStart, to: .now).day ?? 0
         return days >= 7
     }
+
+    // MARK: - Today
 
     func loadTodayReceipt() async {
         let receipt = ThresholdDataStore.loadTodayReceipt(settings: settings)
         await MainActor.run {
             self.todayReceipt = receipt ?? .empty(date: .now, hourlyRate: settings.hourlyRate, mode: settings.userMode)
             self.persistTodayIntoHistory()
+            self.publishSharedState()
         }
     }
 
-    // Upserts today's receipt into history keyed by calendar day. This is how
-    // weekly/monthly totals accumulate: every time today's receipt refreshes we
-    // overwrite today's history entry, so each past day retains the last snapshot
-    // taken while the app was open that day.
+    // Upserts today's receipt into history keyed by calendar day. The final
+    // number for the day is replaced by the monitor's archive once the day ends.
     private func persistTodayIntoHistory() {
         guard !todayReceipt.apps.isEmpty else { return }
-        let cal = Calendar.current
-        let todayKey = cal.startOfDay(for: todayReceipt.date)
-        var list = receiptHistory.filter { cal.startOfDay(for: $0.date) != todayKey }
-        list.append(todayReceipt)
-        receiptHistory = list.sorted { $0.date > $1.date }
+        upsertHistory(todayReceipt)
         saveHistory()
     }
 
-    // Receipt shown for the currently selected period. Daily = today's live
-    // receipt; weekly/monthly/yearly aggregate per-app minutes across the
-    // historical receipts (+ today) that fall inside the period window.
-    var displayedReceipt: DailyReceipt {
-        switch selectedPeriod {
-        case .daily:   return todayReceipt
-        case .weekly:  return aggregatedReceipt(days: 7)
-        case .monthly: return aggregatedReceipt(days: 30)
-        case .yearly:  return aggregatedReceipt(days: 365)
-        }
+    private func upsertHistory(_ receipt: DailyReceipt) {
+        let cal = Calendar.current
+        let key = cal.startOfDay(for: receipt.date)
+        var list = receiptHistory.filter { cal.startOfDay(for: $0.date) != key }
+        list.append(receipt)
+        receiptHistory = list.sorted { $0.date > $1.date }
     }
 
-    private func aggregatedReceipt(days: Int) -> DailyReceipt {
+    // Writes everything the widget and report extension read from the App Group.
+    private func publishSharedState() {
+        let degraded = isDegraded
+        shared?.set(degraded, forKey: "spent.isDegraded")
+        shared?.set(streak.currentStreak, forKey: "currentStreak")
+        shared?.set(settings.hourlyRate, forKey: "spent.widget.hourlyRate")
+        let categories = TrackedAppTokens.all().map { TokenCategoryStore.category(for: $0).rawValue }
+        shared?.set(categories, forKey: "spent.widget.categories")
+
         let cal = Calendar.current
-        let todayKey = cal.startOfDay(for: .now)
-        let cutoff = cal.date(byAdding: .day, value: -(days - 1), to: todayKey) ?? todayKey
-
-        // Prior days from history within the window, plus the live today receipt
-        // (so today reflects the latest data, not a possibly-stale history copy).
-        let prior = receiptHistory.filter {
-            $0.date >= cutoff && cal.startOfDay(for: $0.date) != todayKey
+        let today = cal.startOfDay(for: .now)
+        let week: [WidgetDay] = (0..<7).reversed().compactMap { offset in
+            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let net = receiptHistory.first { cal.isDate($0.date, inSameDayAs: day) }?.netTotal ?? 0
+            return WidgetDay(date: day, net: net)
         }
-        let receipts = prior + [todayReceipt]
-
-        var minutes: [String: Int] = [:]
-        var names: [String: String] = [:]
-        for receipt in receipts {
-            for app in receipt.apps {
-                minutes[app.bundleID, default: 0] += app.minutes
-                names[app.bundleID] = app.displayName
-            }
+        if let data = try? JSONEncoder().encode(week) {
+            shared?.set(data, forKey: "spent.widget.week")
         }
+        WidgetCenter.shared.reloadAllTimelines()
 
-        let classifier = CategoryClassifier.load()
-        let apps = minutes.compactMap { bundleID, mins -> AppUsage? in
-            guard mins > 0 else { return nil }
-            return AppUsage(
-                id: UUID(),
-                bundleID: bundleID,
-                displayName: names[bundleID] ?? bundleID,
-                minutes: mins,
-                category: classifier.classify(bundleID: bundleID, appleCategory: nil)
-            )
+        // The report extension reads spent.isDegraded; re-render it on change.
+        if lastPublishedDegraded != degraded {
+            lastPublishedDegraded = degraded
+            reportRefreshID = UUID()
         }
-
-        return DailyReceipt(
-            id: UUID(), date: .now, apps: apps,
-            hourlyRate: settings.hourlyRate, mode: settings.userMode
-        )
     }
 
     // Called after the user saves a new app selection so the receipt updates.
     func reloadTrackedApps() {
         refreshTrackedAppCount()
+        reportRefreshID = UUID()
         Task { await loadTodayReceipt() }
     }
 
-    // Sets a per-app category override and refreshes the receipt.
-    func setCategory(_ category: AppCategory, for app: AppUsage) {
-        var classifier = CategoryClassifier.load()
-        classifier.setOverride(bundleID: app.bundleID, category: category)
+    // Sets a tracked app's category and refreshes both receipts.
+    func setCategory(_ category: AppCategory, for token: ApplicationToken) {
+        TokenCategoryStore.set(category, for: token)
+        reportRefreshID = UUID()
         Task { await loadTodayReceipt() }
     }
 
-    // MARK: - History (backfill)
+    // Tracking used groups of 4 apps and coarse thresholds before v2. Restart
+    // monitoring once so existing users get the finer thresholds.
+    private func migrateMonitoringIfNeeded() {
+        guard (shared?.integer(forKey: "spent.monitoring.version") ?? 0) < 2 else { return }
+        let selection = TrackedAppTokens.savedSelection()
+        if !selection.applicationTokens.isEmpty {
+            screenTime.setupAppTracking(selection: selection, names: [])
+        }
+        shared?.set(2, forKey: "spent.monitoring.version")
+    }
+
+    // MARK: - Streaks / day scoring
+
+    // Scores every finished day the monitor archived (even days the app wasn't
+    // opened): adds it to history, updates the streak, and syncs to CloudKit.
+    private func scoreArchivedDays() async {
+        let archive = ThresholdDataStore.loadArchive()
+        let todayStamp = ThresholdDataStore.dayStamp()
+        let lastScored = shared?.string(forKey: "spent.streak.lastScoredDay") ?? ""
+        let days = archive.keys.sorted().filter { $0 < todayStamp && $0 > lastScored }
+        guard !days.isEmpty else { return }
+
+        for day in days {
+            guard let date = ThresholdDataStore.date(fromStamp: day),
+                  let minutes = archive[day] else { continue }
+            let receipt = ThresholdDataStore.receipt(minutes: minutes, date: date, settings: settings)
+            upsertHistory(receipt)
+            if receipt.isProfitDay {
+                for milestone in streak.recordProfitDay(date: date) {
+                    notifications.notifyStreakMilestone(milestone)
+                }
+            } else {
+                streak.recordSpentDay()
+            }
+            await cloudKit.save(receipt: receipt)
+            shared?.set(day, forKey: "spent.streak.lastScoredDay")
+        }
+        saveHistory()
+        saveLocalStreak()
+        await cloudKit.save(streak: streak)
+        ThresholdDataStore.pruneArchive(through: days.last ?? todayStamp)
+    }
+
+    private func loadLocalStreak() -> StreakRecord? {
+        guard let data = shared?.data(forKey: "spent.streak") else { return nil }
+        return try? JSONDecoder().decode(StreakRecord.self, from: data)
+    }
+
+    private func saveLocalStreak() {
+        if let data = try? JSONEncoder().encode(streak) {
+            shared?.set(data, forKey: "spent.streak")
+        }
+        shared?.set(streak.currentStreak, forKey: "currentStreak")
+    }
+
+    // MARK: - History
 
     private static let historyKey = "spent.history"
 
     func loadHistory() {
-        guard let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: Self.historyKey),
+        guard let data = shared?.data(forKey: Self.historyKey),
               let history = try? JSONDecoder().decode([DailyReceipt].self, from: data) else { return }
         receiptHistory = history.sorted { $0.date > $1.date }
     }
 
     private func saveHistory() {
         guard let data = try? JSONEncoder().encode(receiptHistory) else { return }
-        UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: Self.historyKey)
+        shared?.set(data, forKey: Self.historyKey)
     }
 
-    private func receipt(from day: BackfillDay) -> DailyReceipt {
-        let apps = day.apps.map { a in
-            AppUsage(
-                id: UUID(),
-                bundleID: a.b,
-                displayName: a.n,
-                minutes: a.m,
-                category: AppCategory(rawValue: a.c) ?? .neutral
-            )
+    // After a reinstall or on a new device, pull the last year back from iCloud.
+    private func restoreHistoryFromCloud() async {
+        let end = Date.now
+        let start = Calendar.current.date(byAdding: .day, value: -365, to: end) ?? end
+        let receipts = await cloudKit.fetchReceipts(from: start, to: end)
+        guard !receipts.isEmpty else { return }
+        await MainActor.run {
+            for r in receipts { upsertHistory(r) }
+            saveHistory()
         }
-        return DailyReceipt(
-            id: UUID(),
-            date: Date(timeIntervalSince1970: day.date),
-            apps: apps,
-            hourlyRate: settings.hourlyRate,
-            mode: settings.userMode
-        )
     }
 
-    /// Reads the data the report extension wrote and merges it into history,
-    /// one receipt per day. Returns the number of days imported.
-    @discardableResult
-    func importBackfill() -> Int {
-        guard let days = BackfillStore.loadDays() else { return 0 }
-        let imported = days.map { receipt(from: $0) }
-        guard !imported.isEmpty else { return 0 }
+    // MARK: - Notifications
 
-        let cal = Calendar.current
-        func key(_ date: Date) -> Date { cal.startOfDay(for: date) }
-
-        var byDay: [Date: DailyReceipt] = [:]
-        for r in receiptHistory { byDay[key(r.date)] = r }
-        for r in imported { byDay[key(r.date)] = r } // imported wins
-
-        receiptHistory = byDay.values.sorted { $0.date > $1.date }
-        saveHistory()
-        return imported.count
+    private func setUpNotifications() async {
+        if !(shared?.bool(forKey: "spent.notifications.asked") ?? false) {
+            await notifications.requestAuthorization()
+            shared?.set(true, forKey: "spent.notifications.asked")
+        }
+        notifications.scheduleDailyReminder(hour: settings.notificationHour, minute: settings.notificationMinute)
+        notifications.scheduleWeeklyReminder()
     }
+
+    // MARK: - Live updates
 
     func startLiveUpdates() {
         updateTimer?.invalidate()
@@ -209,48 +252,47 @@ final class AppViewModel {
             }
         }
 
-        // Nudge the TodayReportView every 60s so the extension re-runs and
-        // writes fresh data to apps-simple.json.
-        intervalEndObserver?.invalidate()
-        intervalEndObserver = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        // Re-render the extension-drawn receipt every minute so it stays current.
+        reportTimer?.invalidate()
+        reportTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.reportRefreshID = UUID()
-                await self?.loadTodayReceipt()
-            }
-        }
-
-        // Watch for the extension writing apps-simple.json so the receipt
-        // updates immediately the first time the extension runs.
-        extWatchTimer?.invalidate()
-        var lastExtMod = ThresholdDataStore.extAppsModDate()
-        extWatchTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-            let mod = ThresholdDataStore.extAppsModDate()
-            guard mod != lastExtMod else { return }
-            lastExtMod = mod
-            Task { @MainActor [weak self] in
-                await self?.loadTodayReceipt()
             }
         }
     }
 
-    func recordDayResult() async {
-        if todayReceipt.isProfitDay {
-            let newMilestones = streak.recordProfitDay(date: .now)
-            for milestone in newMilestones {
-                notifications.notifyStreakMilestone(milestone)
-            }
-        } else {
-            streak.recordSpentDay()
+    // MARK: - Account
+
+    func deleteAccount() async {
+        screenTime.stopMonitoring()
+        await cloudKit.deleteAllData()
+        notifications.cancelAll()
+        if let shared {
+            for key in shared.dictionaryRepresentation().keys { shared.removeObject(forKey: key) }
         }
-        await cloudKit.save(receipt: todayReceipt)
-        await cloudKit.save(streak: streak)
+        receiptHistory = []
+        streak = .empty
+        todayReceipt = .empty()
+        trackedAppCount = 0
+        WidgetCenter.shared.reloadAllTimelines()
+        await auth.deleteAccount()
     }
+
+    // MARK: - Settings
 
     var settings: SpentSettings = SpentSettings.load()
 
     func updateSettings(_ block: (inout SpentSettings) -> Void) {
+        let before = settings
         block(&settings)
         settings.save()
+        reportRefreshID = UUID()
+        if before.notificationHour != settings.notificationHour || before.notificationMinute != settings.notificationMinute {
+            notifications.scheduleDailyReminder(hour: settings.notificationHour, minute: settings.notificationMinute)
+        }
+        if before.hourlyRate != settings.hourlyRate || before.userMode != settings.userMode {
+            Task { await loadTodayReceipt() }
+        }
     }
 }
 
@@ -259,6 +301,22 @@ enum ReceiptPeriod: String, CaseIterable {
     case weekly = "Weekly"
     case monthly = "Monthly"
     case yearly = "Yearly"
+
+    /// Days covered, ending today.
+    var days: Int {
+        switch self {
+        case .daily: return 1
+        case .weekly: return 7
+        case .monthly: return 30
+        case .yearly: return 365
+        }
+    }
+}
+
+// Must match WidgetDay in SpentWidgets/SpentWidget.swift.
+struct WidgetDay: Codable {
+    var date: Date
+    var net: Double
 }
 
 struct SpentSettings: Codable {
@@ -269,13 +327,13 @@ struct SpentSettings: Codable {
     var notificationMinute: Int = 0
     var studentSessionMinutes: Int = 45
     var appLockEnabled: Bool = false
-    var trialStartDate: Date? = nil
+    var trialStartDate: Date? = nil   // legacy; TrialStore (Keychain) is the source of truth
 
+    // Wage converted to an hourly rate. Must match SpentSettings.hourlyRate in
+    // the report extension (SpentActivityReport/TotalActivityView.swift).
     var hourlyRate: Double {
-        switch userMode {
-        case .standard(let rate): return rate
-        case .student: return 0
-        }
+        guard !userMode.isStudent else { return 0 }
+        return CalculationEngine.deriveHourlyRate(wage: wage, hoursPerPeriod: ratePeriod.hours)
     }
 
     var currentGPA: Double {
@@ -303,7 +361,7 @@ struct SpentSettings: Codable {
     }
 
     private static let key = "spent.settings"
-    private static let suite = UserDefaults(suiteName: "group.app.spent")
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
 
     static func load() -> SpentSettings {
         guard let data = suite?.data(forKey: key),
@@ -337,117 +395,119 @@ struct SpentSettings: Codable {
     }
 }
 
-// Reads threshold data written by SpentActivityMonitor to build today's receipt.
+// Trial start date in the Keychain, so deleting and reinstalling the app
+// doesn't restart the free week.
+enum TrialStore {
+    private static let account = "spent.trialStart"
+
+    static var startDate: Date? {
+        get {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: account,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var item: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+                  let data = item as? Data,
+                  let interval = Double(String(decoding: data, as: UTF8.self)) else {
+                // Fall back to the old settings value so existing users keep their trial date.
+                return SpentSettings.load().trialStartDate
+            }
+            return Date(timeIntervalSince1970: interval)
+        }
+        set {
+            let base: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrAccount as String: account
+            ]
+            SecItemDelete(base as CFDictionary)
+            guard let newValue else { return }
+            var add = base
+            add[kSecValueData as String] = Data(String(newValue.timeIntervalSince1970).utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+}
+
+// Reads threshold data written by SpentActivityMonitor to estimate usage.
 struct ThresholdDataStore {
     private static let groupID = "group.app.spent"
+    private static let archiveKey = "spent.threshold.archive"
 
     // Stable per-calendar-day key (yyyy-MM-dd) shared with the monitor extension.
-    private static func dayStamp(_ date: Date = .now) -> String {
+    static func dayStamp(_ date: Date = .now) -> String {
         let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// Clears all per-app threshold counters once per calendar day. The main app
-    /// owns this reset because DeviceActivity's intervalDidStart callback is
-    /// unreliable at midnight and also fires on every monitoring restart (which
-    /// must NOT wipe mid-day edits). Both this and the monitor honor the shared
+    static func date(fromStamp stamp: String) -> Date? {
+        let parts = stamp.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+
+    /// Clears all per-app threshold counters once per calendar day, archiving the
+    /// finished day first. Both this and the monitor honor the shared
     /// "spent.threshold.resetDay" flag, so whichever runs first claims the day.
     static func resetIfNewDay() {
         let defaults = UserDefaults(suiteName: groupID)
         let today = dayStamp()
         guard defaults?.string(forKey: "spent.threshold.resetDay") != today else { return }
         let count = defaults?.integer(forKey: "spent.apps.count") ?? 0
-        // Clear a generous range so stale indices from a larger previous selection
-        // are also cleared, not just the current count.
+        archiveCounters(count: count)
         for i in 0..<max(count, 64) {
             defaults?.removeObject(forKey: "spent.threshold.app\(i)")
         }
         defaults?.set(today, forKey: "spent.threshold.resetDay")
     }
 
-    static func extAppsModDate() -> Date? {
-        guard let url = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: groupID)?
-            .appendingPathComponent("apps-simple.json"),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
-        else { return nil }
-        return attrs[.modificationDate] as? Date
+    // Must match SpentDeviceActivityMonitor.archiveCounters.
+    private static func archiveCounters(count: Int) {
+        let defaults = UserDefaults(suiteName: groupID)
+        guard let day = defaults?.string(forKey: "spent.threshold.resetDay"), count > 0 else { return }
+        let minutes = (0..<count).map { defaults?.integer(forKey: "spent.threshold.app\($0)") ?? 0 }
+        var archive = loadArchive()
+        archive[day] = minutes
+        saveArchive(archive)
     }
 
-    // Minimal struct matching the extension's private SimpleApp — same JSON keys.
-    private struct SimpleAppData: Codable {
-        var b: String // bundleID (real, from Screen Time)
-        var n: String // displayName
-        var m: Int    // minutes
-        var c: String // category rawValue
+    static func loadArchive() -> [String: [Int]] {
+        guard let data = UserDefaults(suiteName: groupID)?.data(forKey: archiveKey),
+              let archive = try? JSONDecoder().decode([String: [Int]].self, from: data) else { return [:] }
+        return archive
     }
 
-    /// Tries to read the extension's apps-simple.json written to the App Group.
-    /// Returns nil if the file doesn't exist or was written on a previous day.
-    private static func loadExtensionApps() -> [SimpleAppData]? {
-        guard let url = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: groupID)?
-            .appendingPathComponent("apps-simple.json"),
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let modified = attrs[.modificationDate] as? Date,
-              Calendar.current.isDateInToday(modified),
-              let data = try? Data(contentsOf: url),
-              let apps = try? JSONDecoder().decode([SimpleAppData].self, from: data)
-        else { return nil }
-        return apps
+    static func pruneArchive(through stamp: String) {
+        saveArchive(loadArchive().filter { $0.key > stamp })
+    }
+
+    private static func saveArchive(_ archive: [String: [Int]]) {
+        guard let data = try? JSONEncoder().encode(archive) else { return }
+        UserDefaults(suiteName: groupID)?.set(data, forKey: archiveKey)
+    }
+
+    /// Builds a receipt from per-app minutes (indexed like the tracked tokens).
+    static func receipt(minutes: [Int], date: Date, settings: SpentSettings,
+                        tokens: [ApplicationToken] = TrackedAppTokens.all()) -> DailyReceipt {
+        let apps: [AppUsage] = minutes.enumerated().compactMap { i, m in
+            guard m > 0 else { return nil }
+            let category = i < tokens.count ? TokenCategoryStore.category(for: tokens[i]) : TokenCategoryStore.defaultCategory
+            return AppUsage(id: UUID(), bundleID: "tracked.\(i)", displayName: "App \(i + 1)",
+                            minutes: m, category: category)
+        }
+        return DailyReceipt(id: UUID(), date: date, apps: apps,
+                            hourlyRate: settings.hourlyRate, mode: settings.userMode)
     }
 
     static func loadTodayReceipt(settings: SpentSettings) -> DailyReceipt? {
         resetIfNewDay()
-        let classifier = CategoryClassifier.load()
-
-        // Prefer extension data: exact minutes, real names, all selected apps.
-        if let extApps = loadExtensionApps() {
-            let apps: [AppUsage] = extApps.compactMap { a in
-                guard a.m > 0 else { return nil }
-                return AppUsage(
-                    id: UUID(),
-                    bundleID: a.b,
-                    displayName: a.n,
-                    minutes: a.m,
-                    category: classifier.classify(bundleID: a.b, appleCategory: nil)
-                )
-            }
-            if !apps.isEmpty {
-                return DailyReceipt(id: UUID(), date: .now, apps: apps,
-                                    hourlyRate: settings.hourlyRate, mode: settings.userMode)
-            }
-        }
-
-        // Fallback: threshold counters from SpentActivityMonitor.
         let defaults = UserDefaults(suiteName: groupID)
         let count = defaults?.integer(forKey: "spent.apps.count") ?? 0
         guard count > 0 else { return nil }
-
-        var names: [String] = (0..<count).map { "App \($0 + 1)" }
-        if let data = defaults?.data(forKey: "spent.apps.names"),
-           let stored = try? JSONDecoder().decode([String].self, from: data) {
-            for (i, n) in stored.enumerated() where i < count {
-                names[i] = n.isEmpty ? "App \(i + 1)" : n
-            }
-        }
-
-        let apps: [AppUsage] = (0..<count).compactMap { i in
-            let minutes = defaults?.integer(forKey: "spent.threshold.app\(i)") ?? 0
-            guard minutes > 0 else { return nil }
-            let bundleID = "tracked.\(i)"
-            return AppUsage(
-                id: UUID(),
-                bundleID: bundleID,
-                displayName: names[i],
-                minutes: minutes,
-                category: classifier.classify(bundleID: bundleID, appleCategory: nil)
-            )
-        }
-
-        return DailyReceipt(
-            id: UUID(), date: .now, apps: apps,
-            hourlyRate: settings.hourlyRate, mode: settings.userMode
-        )
+        let minutes = (0..<count).map { defaults?.integer(forKey: "spent.threshold.app\($0)") ?? 0 }
+        return receipt(minutes: minutes, date: .now, settings: settings)
     }
 }

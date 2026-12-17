@@ -1,10 +1,8 @@
 import Foundation
 import AuthenticationServices
-import CloudKit
-import CryptoKit
 
-// Authentication: Sign in with Apple (primary) + email via CloudKit tokens.
-// CloudKit stores a lightweight user record keyed by hashed email — no external backend needed.
+// Authentication: Sign in with Apple only. Works on every device signed in to
+// the same Apple ID, with no backend or passwords to manage.
 @Observable
 final class AuthService {
     var isSignedIn = false
@@ -12,15 +10,17 @@ final class AuthService {
     var email: String?
     var authError: String?
 
-    private let container = CKContainer(identifier: "iCloud.app.spent")
-    private var database: CKDatabase { container.privateCloudDatabase }
-
     private static let userIDKey = "spent.auth.userID"
     private static let emailKey = "spent.auth.email"
 
     init() {
         userID = UserDefaults.standard.string(forKey: Self.userIDKey)
         email = UserDefaults.standard.string(forKey: Self.emailKey)
+        // Accounts from the removed email login ("email:" IDs) must sign in again with Apple.
+        if userID?.hasPrefix("email:") == true {
+            UserDefaults.standard.removeObject(forKey: Self.userIDKey)
+            userID = nil
+        }
         isSignedIn = userID != nil
     }
 
@@ -30,51 +30,26 @@ final class AuthService {
         switch result {
         case .success(let auth):
             guard let credential = auth.credential as? ASAuthorizationAppleIDCredential else { return }
+            authError = nil
             persist(userID: credential.user, email: credential.email)
         case .failure(let error):
+            if (error as? ASAuthorizationError)?.code == .canceled { return }
             authError = error.localizedDescription
         }
     }
 
-    // MARK: - Email Auth (CloudKit-backed)
-
-    func signUpWithEmail(_ email: String, password: String) async throws {
-        let record = CKRecord(recordType: "EmailUser", recordID: recordID(for: email))
-        record["passwordHash"] = hashPassword(password, email: email) as CKRecordValue
-        record["createdAt"] = Date() as CKRecordValue
-        _ = try await database.save(record)
-        persist(userID: "email:\(email)", email: email)
-    }
-
-    func signInWithEmail(_ email: String, password: String) async throws {
-        let record = try await database.record(for: recordID(for: email))
-        guard let stored = record["passwordHash"] as? String,
-              stored == hashPassword(password, email: email) else {
-            throw AuthError.invalidCredentials
+    /// Signs out if the Apple ID behind this session was revoked (e.g. the user
+    /// removed Spent under Settings > Apple ID > Sign in with Apple).
+    func verifyAppleCredential() async {
+        guard let userID else { return }
+        let state = await withCheckedContinuation { (cont: CheckedContinuation<ASAuthorizationAppleIDProvider.CredentialState, Never>) in
+            ASAuthorizationAppleIDProvider().getCredentialState(forUserID: userID) { state, _ in
+                cont.resume(returning: state)
+            }
         }
-        persist(userID: "email:\(email)", email: email)
-    }
-
-    func sendPasswordReset(to email: String) async throws {
-        let token = UUID().uuidString
-        let record = CKRecord(recordType: "PasswordReset", recordID: CKRecord.ID(recordName: "reset:\(email)"))
-        record["token"] = token as CKRecordValue
-        record["expiresAt"] = Calendar.current.date(byAdding: .hour, value: 1, to: .now)! as CKRecordValue
-        _ = try await database.save(record)
-        // In production: trigger email delivery via your own notification service
-    }
-
-    func resetPassword(email: String, token: String, newPassword: String) async throws {
-        let resetRecord = try await database.record(for: CKRecord.ID(recordName: "reset:\(email)"))
-        guard let storedToken = resetRecord["token"] as? String,
-              let expiry = resetRecord["expiresAt"] as? Date,
-              storedToken == token, expiry > .now else {
-            throw AuthError.invalidOrExpiredToken
+        if state == .revoked || state == .notFound {
+            await MainActor.run { self.signOut() }
         }
-        let userRecord = try await database.record(for: recordID(for: email))
-        userRecord["passwordHash"] = hashPassword(newPassword, email: email) as CKRecordValue
-        _ = try await database.save(userRecord)
-        try await database.deleteRecord(withID: CKRecord.ID(recordName: "reset:\(email)"))
     }
 
     // MARK: - Session Management
@@ -88,11 +63,10 @@ final class AuthService {
     }
 
     func deleteAccount() async {
-        if let email, userID?.hasPrefix("email:") == true {
-            _ = try? await database.deleteRecord(withID: recordID(for: email))
+        await MainActor.run {
+            signOut()
+            UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
         }
-        signOut()
-        UserDefaults.standard.removePersistentDomain(forName: Bundle.main.bundleIdentifier ?? "")
     }
 
     // MARK: - Helpers
@@ -103,32 +77,5 @@ final class AuthService {
         self.userID = userID
         self.email = email
         self.isSignedIn = true
-    }
-
-    private func recordID(for email: String) -> CKRecord.ID {
-        CKRecord.ID(recordName: "user:\(email.lowercased())")
-    }
-
-    // 10,000-round SHA-256 stretch — adequate for CloudKit private DB storage
-    private func hashPassword(_ password: String, email: String) -> String {
-        let salted = "\(email.lowercased()):\(password):spent.salt.v1"
-        guard let data = salted.data(using: .utf8) else { return "" }
-        var hash = data
-        for _ in 0..<10_000 {
-            hash = Data(SHA256.hash(data: hash))
-        }
-        return hash.map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-enum AuthError: LocalizedError {
-    case invalidCredentials
-    case invalidOrExpiredToken
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidCredentials: return "Incorrect email or password."
-        case .invalidOrExpiredToken: return "Reset link is invalid or has expired."
-        }
     }
 }

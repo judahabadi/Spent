@@ -66,6 +66,31 @@ final class CloudKitService {
         }
     }
 
+    // Deletes every receipt and the streak from the user's private database.
+    func deleteAllData() async {
+        var ids: [CKRecord.ID] = [CKRecord.ID(recordName: "singleton-streak")]
+        let query = CKQuery(recordType: "DailyReceipt",
+                            predicate: NSPredicate(format: "date >= %@", Date.distantPast as CVarArg))
+        var cursor: CKQueryOperation.Cursor?
+        do {
+            let first = try await database.records(matching: query)
+            ids += first.matchResults.map { $0.0 }
+            cursor = first.queryCursor
+            while let c = cursor {
+                let page = try await database.records(continuingMatchFrom: c)
+                ids += page.matchResults.map { $0.0 }
+                cursor = page.queryCursor
+            }
+        } catch {
+            await MainActor.run { self.syncError = error }
+        }
+        // CloudKit caps a single modify at 400 records.
+        for start in stride(from: 0, to: ids.count, by: 400) {
+            let batch = Array(ids[start..<min(start + 400, ids.count)])
+            _ = try? await database.modifyRecords(saving: [], deleting: batch)
+        }
+    }
+
     private func receiptToRecord(_ receipt: DailyReceipt) throws -> CKRecord {
         let recordID = CKRecord.ID(recordName: receipt.id.uuidString)
         let record = CKRecord(recordType: "DailyReceipt", recordID: recordID)

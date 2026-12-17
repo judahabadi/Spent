@@ -1,43 +1,68 @@
 import SwiftUI
+import FamilyControls
+import ManagedSettings
 
-// Lets users override the default Spent/Invested/Neutral category for each app.
+// Lets users set Spent / Invested / Neutral for each tracked app. Stored per
+// app token so the receipt (drawn by the report extension) and the app agree.
+// Apps you don't track are classified automatically on the receipt.
 struct CategorySettingsView: View {
     @Environment(AppViewModel.self) private var appVM
-    @State private var classifier = CategoryClassifier.load()
-    @State private var apps: [AppUsage] = []
+    @State private var tokens: [ApplicationToken] = []
+    @State private var categories: [ApplicationToken: AppCategory] = [:]
 
     var body: some View {
         List {
             Section {
-                Text("Social/Entertainment defaults to Spent. Productivity/Education defaults to Invested. Everything else is Neutral.")
+                Text("Tracked apps default to Spent. Untracked apps on your receipt are sorted automatically (social and video = Spent, learning and work = Invested).")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
             }
 
-            ForEach(apps) { app in
-                HStack {
-                    AppLabel(app: app, uppercasedFallback: false)
-                        .font(.system(size: 13, design: .monospaced))
-                    Spacer()
-                    Picker("", selection: Binding(
-                        get: { classifier.overrides[app.bundleID] ?? classifier.classify(bundleID: app.bundleID, appleCategory: nil) },
-                        set: { newCategory in
-                            classifier.setOverride(bundleID: app.bundleID, category: newCategory)
-                        }
-                    )) {
-                        ForEach(AppCategory.allCases, id: \.self) { cat in
-                            Text(cat.rawValue).tag(cat)
-                        }
-                    }
-                    .pickerStyle(.menu)
+            if tokens.isEmpty {
+                Text("No tracked apps yet.")
                     .font(.system(size: 12, design: .monospaced))
-                }
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(tokens, id: \.self) { token in
+                CategoryRow(token: token, category: Binding(
+                    get: { categories[token] ?? TokenCategoryStore.defaultCategory },
+                    set: { newValue in
+                        categories[token] = newValue
+                        appVM.setCategory(newValue, for: token)
+                    }
+                ))
             }
         }
         .navigationTitle("App Categories")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            apps = appVM.todayReceipt.apps.sorted { $0.displayName < $1.displayName }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        tokens = TrackedAppTokens.all()
+        categories = Dictionary(uniqueKeysWithValues: tokens.map { ($0, TokenCategoryStore.category(for: $0)) })
+    }
+}
+
+struct CategoryRow: View {
+    let token: ApplicationToken
+    @Binding var category: AppCategory
+
+    var body: some View {
+        HStack {
+            Label(token)
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 13, design: .monospaced))
+                .lineLimit(1)
+            Spacer()
+            Picker("", selection: $category) {
+                ForEach(AppCategory.allCases, id: \.self) { cat in
+                    Text(cat.rawValue).tag(cat)
+                }
+            }
+            .pickerStyle(.menu)
+            .font(.system(size: 12, design: .monospaced))
         }
     }
 }
