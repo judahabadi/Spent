@@ -14,7 +14,20 @@ final class StoreKitService {
     static let standardProductID = "app.spent.standard.monthly"
     static let studentProductID = "app.spent.student.monthly"
 
+    /// True for Xcode debug runs, the simulator, and TestFlight installs.
+    /// These builds get every premium feature unlocked so testing isn't
+    /// blocked by the paywall. App Store builds are never affected.
+    static let isTestBuild: Bool = {
+        #if DEBUG || targetEnvironment(simulator)
+        return true
+        #else
+        // TestFlight installs carry a sandbox receipt; App Store installs don't.
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
+
     init() {
+        if Self.isTestBuild { isSubscribed = true }
         updateListenerTask = listenForTransactions()
         Task { await loadProducts() }
         Task { await updateSubscriptionStatus() }
@@ -68,7 +81,7 @@ final class StoreKitService {
             }
         }
 
-        let finalActive = hasActive
+        let finalActive = hasActive || Self.isTestBuild
         let finalTrialing = hasTrialing
         let finalExpiry = expiry
         await MainActor.run {
