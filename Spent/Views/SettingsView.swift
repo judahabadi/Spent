@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var showDeleteConfirm = false
     @State private var showAppSelection = false
     @State private var showPaywall = false
+    @State private var restoreMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,7 @@ struct SettingsView: View {
                 accountSection
                 subscriptionSection
                 dataSection
+                legalSection
                 diagnosticSection
             }
             .navigationTitle("Settings")
@@ -296,15 +298,39 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Button("Restore Purchases") {
-                    Task { try? await appVM.storeKit.restorePurchases() }
-                }
             } else {
                 Button { showPaywall = true } label: {
                     Text("Unlock Full Receipt — $1/mo")
                         .foregroundStyle(.primary)
                 }
             }
+            Button("Restore Purchases") {
+                Task { await restore() }
+            }
+            if let restoreMessage {
+                Text(restoreMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var legalSection: some View {
+        Section("About") {
+            Link("Terms of Use", destination: LegalLinks.terms)
+            Link("Privacy Policy", destination: LegalLinks.privacy)
+            Link("Manage Subscription", destination: URL(string: "https://apps.apple.com/account/subscriptions")!)
+        }
+    }
+
+    private func restore() async {
+        do {
+            switch try await appVM.storeKit.restorePurchases() {
+            case .restored: restoreMessage = "Subscription restored."
+            case .nothingToRestore: restoreMessage = "No active subscription found for this Apple ID."
+            }
+        } catch {
+            restoreMessage = error.localizedDescription
         }
     }
 }
