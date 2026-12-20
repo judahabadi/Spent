@@ -3,6 +3,7 @@ import SwiftUI
 struct ReceiptView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var showCalendar = false
+    @State private var shareImage: ShareImage?
 
     var body: some View {
         GeometryReader { geo in
@@ -75,6 +76,18 @@ struct ReceiptView: View {
             }
             .padding(.leading, 20)
             Spacer()
+            // Share today's totals (only when the receipt is unlocked).
+            if !appVM.isDegraded && appVM.selectedPeriod == .daily {
+                Button {
+                    shareToday()
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(.primary)
+                }
+                .padding(.trailing, 16)
+                .accessibilityLabel("Share today's receipt")
+            }
             Button {
                 appVM.isShowingSettings = true
             } label: {
@@ -87,6 +100,18 @@ struct ReceiptView: View {
         .frame(height: 50)
         .sheet(isPresented: Bindable(appVM).isShowingAppSelection) {
             AppSelectionView()
+        }
+        .sheet(item: $shareImage) { item in
+            ShareSheet(items: [item.image])
+                .presentationDetents([.medium, .large])
+        }
+    }
+
+    @MainActor
+    private func shareToday() {
+        let card = ShareCardView(receipt: appVM.todayReceipt, streak: appVM.streak.currentStreak)
+        if let image = card.renderImage() {
+            shareImage = ShareImage(image: image)
         }
     }
 
