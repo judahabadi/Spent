@@ -114,6 +114,8 @@ struct TotalActivityView: View {
     @Environment(\.openURL) private var openURL
     // Row-tap experiment: categories picked on the receipt this session.
     @State private var tapped: [String: AppCategory] = [:]
+    // NEUTRAL starts collapsed; the chevron opens and closes it.
+    @State private var showNeutral = false
 
     private var rate: Double { configuration.settings.hourlyRate }
     private var isStudent: Bool { configuration.settings.userMode.isStudent }
@@ -146,7 +148,7 @@ struct TotalActivityView: View {
                 }
                 section("SPENT", apps(.spent), sign: "")
                 section("INVESTED", apps(.invested), sign: "-")
-                section("NEUTRAL", apps(.neutral), sign: nil)
+                neutralSection
                 Spacer().frame(height: 12)
             }
             .background(Color(.secondarySystemBackground))
@@ -260,6 +262,36 @@ struct TotalActivityView: View {
             return configuration.periodStart.formatted(date: .complete, time: .omitted).uppercased()
         }
         return "LAST \(configuration.dayCount) DAYS"
+    }
+
+    @ViewBuilder
+    private var neutralSection: some View {
+        let list = apps(.neutral)
+        if !list.isEmpty {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showNeutral.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("NEUTRAL (\(list.count))")
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(showNeutral ? 0 : -90))
+                }
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showNeutral ? "Hide neutral apps" : "Show neutral apps")
+            if showNeutral {
+                ForEach(list) { app in
+                    lineItem(app, sign: nil)
+                }
+            }
+        }
     }
 
     @ViewBuilder
