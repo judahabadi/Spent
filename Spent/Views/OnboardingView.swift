@@ -26,20 +26,23 @@ struct OnboardingView: View {
 
     // Screen 1
     private var hookScreen: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        VStack(spacing: 20) {
+            Spacer(minLength: 24)
+
+            SampleReceiptCard()
+                .padding(.horizontal, 8)
+
             Text("Every minute costs\nyou something.")
-                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                .font(.system(size: 24, weight: .bold, design: .monospaced))
                 .multilineTextAlignment(.center)
                 .lineSpacing(4)
 
-            Text("Spent shows you the real cost\nof your screen time.")
-                .font(.system(size: 15, design: .monospaced))
+            Text("Spent prints a receipt for your screen time.")
+                .font(.system(size: 14, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .lineSpacing(2)
 
-            Spacer()
+            Spacer(minLength: 12)
 
             Button {
                 withAnimation { page = 1 }
@@ -52,7 +55,6 @@ struct OnboardingView: View {
                     .foregroundStyle(.background)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
             }
-            .padding(.horizontal, 32)
             .padding(.bottom, 80)
         }
         .padding(.horizontal, 32)
@@ -254,5 +256,124 @@ struct OnboardingView: View {
                     .animation(.easeInOut, value: page)
             }
         }
+    }
+}
+
+// MARK: - Sample receipt (onboarding hook)
+
+/// A made-up receipt that "prints" line by line, so new users see what Spent
+/// does before they sign in. Numbers are illustrative only.
+struct SampleReceiptCard: View {
+    private struct Line: Identifiable {
+        let id = UUID()
+        let name: String
+        let time: String
+        let cost: String
+        let invested: Bool
+    }
+
+    private let lines: [Line] = [
+        Line(name: "INSTAGRAM", time: "2h 10m", cost: "$43.33", invested: false),
+        Line(name: "TIKTOK", time: "1h 25m", cost: "$28.33", invested: false),
+        Line(name: "YOUTUBE", time: "48m", cost: "$16.00", invested: false),
+        Line(name: "DUOLINGO", time: "20m", cost: "-$6.67", invested: true),
+    ]
+
+    @State private var shown = 0
+    @State private var showTotal = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 2) {
+                Text("SPENT")
+                    .font(.system(size: 16, weight: .bold, design: .monospaced))
+                Text("SAMPLE · $20/HR")
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 10)
+
+            dashed
+
+            VStack(spacing: 4) {
+                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                    if index < shown {
+                        HStack {
+                            Text(line.name)
+                            Spacer()
+                            Text(line.time).foregroundStyle(.secondary)
+                            Text(line.cost)
+                                .foregroundStyle(line.invested ? .green : .primary)
+                                .frame(width: 64, alignment: .trailing)
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+            }
+            .font(.system(size: 11, design: .monospaced))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: 96, alignment: .top)
+
+            dashed
+
+            HStack {
+                Text("TOTAL DUE")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                Spacer()
+                Text("$80.99")
+                    .font(.system(size: 22, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(.red)
+                    .opacity(showTotal ? 1 : 0)
+                    .scaleEffect(showTotal ? 1 : 1.3)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 20)
+        }
+        .background(Color(.secondarySystemBackground))
+        .clipShape(OnboardingTornEdge())
+        .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: shown)
+        .sensoryFeedback(.warning, trigger: showTotal)
+        .task { await printLines() }
+    }
+
+    private var dashed: some View {
+        Rectangle()
+            .stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .frame(height: 0.5)
+            .foregroundStyle(Color(.separator))
+            .padding(.horizontal, 10)
+    }
+
+    private func printLines() async {
+        guard shown == 0 else { return }
+        try? await Task.sleep(for: .milliseconds(400))
+        for _ in lines {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { shown += 1 }
+            try? await Task.sleep(for: .milliseconds(350))
+        }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { showTotal = true }
+    }
+}
+
+/// Zigzag-bottom receipt shape (the report extension has its own copy).
+private struct OnboardingTornEdge: Shape {
+    func path(in rect: CGRect) -> Path {
+        let tooth: CGFloat = 12, depth: CGFloat = 6
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        let count = max(1, Int(rect.width / tooth))
+        let w = rect.width / CGFloat(count)
+        for i in 0..<count {
+            let x = rect.maxX - CGFloat(i) * w
+            p.addLine(to: CGPoint(x: x - w / 2, y: rect.maxY - depth))
+            p.addLine(to: CGPoint(x: x - w, y: rect.maxY))
+        }
+        p.closeSubpath()
+        return p
     }
 }
