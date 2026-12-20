@@ -6,6 +6,7 @@ struct PaywallView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isLoading = false
     @State private var error: String?
+    @State private var restoreMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,6 +26,13 @@ struct PaywallView: View {
             Spacer()
 
             VStack(spacing: 12) {
+                if let restoreMessage {
+                    Text(restoreMessage)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
                 if let error {
                     Text(error)
                         .font(.system(size: 12, design: .monospaced))
@@ -54,7 +62,7 @@ struct PaywallView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4))
 
                 Button {
-                    Task { try? await appVM.storeKit.restorePurchases() }
+                    Task { await restore() }
                 } label: {
                     Text("Restore Purchases")
                         .font(.system(size: 12, design: .monospaced))
@@ -66,6 +74,20 @@ struct PaywallView: View {
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
+
+                // Required subscription disclosure (App Store Guideline 3.1.2).
+                Text("\(planName): \(priceLabel), billed monthly. Renews automatically until cancelled at least 24 hours before the end of the period. Payment is charged to your Apple ID. Manage or cancel anytime in Settings > Apple ID > Subscriptions.")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+
+                HStack(spacing: 16) {
+                    Link("Terms of Use", destination: LegalLinks.terms)
+                    Link("Privacy Policy", destination: LegalLinks.privacy)
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 32)
             .padding(.bottom, 48)
@@ -77,14 +99,38 @@ struct PaywallView: View {
         }
     }
 
-    private var priceLabel: String {
+    private var selectedProduct: Product? {
         let wanted = appVM.settings.userMode.isStudent
             ? StoreKitService.studentProductID : StoreKitService.standardProductID
-        let product = appVM.storeKit.products.first(where: { $0.id == wanted }) ?? appVM.storeKit.products.first
-        return product.map { "\($0.displayPrice)/mo" } ?? "$1/mo"
+        return appVM.storeKit.products.first(where: { $0.id == wanted }) ?? appVM.storeKit.products.first
+    }
+
+    private var priceLabel: String {
+        selectedProduct.map { "\($0.displayPrice)/mo" } ?? "$1/mo"
+    }
+
+    private var planName: String {
+        selectedProduct?.displayName
+            ?? (appVM.settings.userMode.isStudent ? "Spent Student" : "Spent Monthly")
     }
 
     // MARK: - Actions
+
+    private func restore() async {
+        error = nil
+        restoreMessage = nil
+        do {
+            switch try await appVM.storeKit.restorePurchases() {
+            case .restored:
+                await appVM.loadTodayReceipt()
+                dismiss()
+            case .nothingToRestore:
+                restoreMessage = "No active subscription found for this Apple ID."
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
 
     private func purchase() async {
         // Students get the student plan; everyone else the standard plan.

@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AAEE0000000000000000011B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AAEE0000000000000000011A /* PrivacyInfo.xcprivacy */; };
+		AAEE0000000000000000021B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AAEE0000000000000000021A /* PrivacyInfo.xcprivacy */; };
+		AAEE0000000000000000031B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AAEE0000000000000000031A /* PrivacyInfo.xcprivacy */; };
+		AAEE0000000000000000041B /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AAEE0000000000000000041A /* PrivacyInfo.xcprivacy */; };
 		AA000001000000000000001B /* SpentApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000001000000000000001A /* SpentApp.swift */; };
 		AA000003000000000000001B /* DailyReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000003000000000000001A /* DailyReceipt.swift */; };
 		AA000004000000000000001B /* AppUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000004000000000000001A /* AppUsage.swift */; };
@@ -96,6 +100,10 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AAEE0000000000000000011A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AAEE0000000000000000021A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AAEE0000000000000000031A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AAEE0000000000000000041A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA000001000000000000001A /* SpentApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpentApp.swift; sourceTree = "<group>"; };
 		AA000003000000000000001A /* DailyReceipt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyReceipt.swift; sourceTree = "<group>"; };
 		AA000004000000000000001A /* AppUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUsage.swift; sourceTree = "<group>"; };
@@ -219,6 +227,7 @@
 				AA000031000000000000001A /* TotalActivityView.swift */,
 				AA000032000000000000001A /* SpentActivityReport.entitlements */,
 				AA0000321000000000000001 /* Info.plist */,
+				AAEE0000000000000000031A /* PrivacyInfo.xcprivacy */,
 			);
 			path = SpentActivityReport;
 			sourceTree = "<group>";
@@ -283,6 +292,7 @@
 				AA000014000000000000001A /* Assets.xcassets */,
 				AA000015000000000000001A /* Spent.entitlements */,
 				AA0000151000000000000001 /* Info.plist */,
+				AAEE0000000000000000011A /* PrivacyInfo.xcprivacy */,
 			);
 			path = Spent;
 			sourceTree = "<group>";
@@ -294,6 +304,7 @@
 				AA000021000000000000001A /* SpentWidget.swift */,
 				AA000022000000000000001A /* SpentWidgets.entitlements */,
 				AA0000221000000000000001 /* Info.plist */,
+				AAEE0000000000000000021A /* PrivacyInfo.xcprivacy */,
 			);
 			path = SpentWidgets;
 			sourceTree = "<group>";
@@ -304,6 +315,7 @@
 				AA000040000000000000001A /* SpentActivityMonitor.swift */,
 				AA000041000000000000001A /* SpentActivityMonitor.entitlements */,
 				AA0000411000000000000001 /* Info.plist */,
+				AAEE0000000000000000041A /* PrivacyInfo.xcprivacy */,
 			);
 			path = SpentActivityMonitor;
 			sourceTree = "<group>";
@@ -565,6 +577,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAEE0000000000000000011B /* PrivacyInfo.xcprivacy in Resources */,
 				AA000014000000000000001B /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -573,6 +586,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAEE0000000000000000021B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -580,6 +594,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAEE0000000000000000031B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -587,6 +602,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AAEE0000000000000000041B /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -731,7 +747,7 @@
 				PRODUCT_NAME = Spent;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -756,7 +772,7 @@
 				PRODUCT_NAME = Spent;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -781,7 +797,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -806,7 +822,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -831,7 +847,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -856,7 +872,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -881,7 +897,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
@@ -906,7 +922,7 @@
 				SKIP_INSTALL = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -924,7 +940,7 @@
 				PRODUCT_NAME = SpentTests;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Spent.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Spent";
 			};
 			name = Debug;
@@ -943,7 +959,7 @@
 				PRODUCT_NAME = SpentTests;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Spent.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Spent";
 			};
 			name = Release;
@@ -961,7 +977,7 @@
 				PRODUCT_NAME = SpentUITests;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Spent;
 			};
 			name = Debug;
@@ -979,7 +995,7 @@
 				PRODUCT_NAME = SpentUITests;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = "1,2";
+				TARGETED_DEVICE_FAMILY = 1;
 				TEST_TARGET_NAME = Spent;
 			};
 			name = Release;
