@@ -40,6 +40,7 @@
 		AA00001B000000000000001B /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA00001B000000000000001A /* WidgetKit.framework */; };
 		AA00001C000000000000001B /* MetricKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA00001C000000000000001A /* MetricKit.framework */; };
 		AA00001E000000000000001B /* CategoryClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001E000000000000001A /* CategoryClassifier.swift */; };
+		AA0000F10000000000000002 /* RecategorizeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000F10000000000000001 /* RecategorizeView.swift */; };
 		AA00001F000000000000001B /* CategorySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00001F000000000000001A /* CategorySettingsView.swift */; };
 		AA000020000000000000001B /* SpentWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000020000000000000001A /* SpentWidgetsBundle.swift */; };
 		AA000021000000000000001B /* SpentWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000021000000000000001A /* SpentWidget.swift */; };
@@ -136,6 +137,7 @@
 		AA00001C000000000000001A /* MetricKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetricKit.framework; path = System/Library/Frameworks/MetricKit.framework; sourceTree = SDKROOT; };
 		AA00001D000000000000001A /* Spent.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spent.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA00001E000000000000001A /* CategoryClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryClassifier.swift; sourceTree = "<group>"; };
+		AA0000F10000000000000001 /* RecategorizeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecategorizeView.swift; sourceTree = "<group>"; };
 		AA00001F000000000000001A /* CategorySettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategorySettingsView.swift; sourceTree = "<group>"; };
 		AA000020000000000000001A /* SpentWidgetsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpentWidgetsBundle.swift; sourceTree = "<group>"; };
 		AA000021000000000000001A /* SpentWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpentWidget.swift; sourceTree = "<group>"; };
@@ -269,6 +271,7 @@
 				AA000011000000000000001A /* PermissionDeniedView.swift */,
 				AA000012000000000000001A /* ShareableImageView.swift */,
 				AA00001F000000000000001A /* CategorySettingsView.swift */,
+				AA0000F10000000000000001 /* RecategorizeView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -630,6 +633,7 @@
 				AA000001000000000000001B /* SpentApp.swift in Sources */,
 				AA00001E000000000000001B /* CategoryClassifier.swift in Sources */,
 				AA00001F000000000000001B /* CategorySettingsView.swift in Sources */,
+				AA0000F10000000000000002 /* RecategorizeView.swift in Sources */,
 				AA000003000000000000001B /* DailyReceipt.swift in Sources */,
 				AA000004000000000000001B /* AppUsage.swift in Sources */,
 				AA000005000000000000001B /* UserMode.swift in Sources */,

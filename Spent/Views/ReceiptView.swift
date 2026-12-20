@@ -3,6 +3,7 @@ import SwiftUI
 struct ReceiptView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var showCalendar = false
+    @State private var showRecategorize = false
 
     var body: some View {
         GeometryReader { geo in
@@ -56,10 +57,26 @@ struct ReceiptView: View {
                 }
                 .padding(.horizontal, 20)
             }
+            recategorizeButton
             streakRow
             trialBanner
         }
         .padding(.bottom, 12)
+    }
+
+    // Receipt rows can't be tapped to save (Apple's sandbox), so this opens
+    // Apple's app picker to change any app to Spent / Neutral / Invested.
+    private var recategorizeButton: some View {
+        Button { showRecategorize = true } label: {
+            Text("CHANGE AN APP'S CATEGORY")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .underline()
+                .foregroundStyle(.secondary)
+        }
+        .padding(.bottom, 4)
+        .sheet(isPresented: $showRecategorize) {
+            RecategorizeView()
+        }
     }
 
     private var headerBar: some View {

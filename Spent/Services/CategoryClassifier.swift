@@ -86,13 +86,23 @@ enum TokenCategoryStore {
         return list
     }
 
+    /// The saved category, or nil when the user never set one.
+    static func storedCategory(for token: ApplicationToken) -> AppCategory? {
+        all().first(where: { $0.token == token })?.category
+    }
+
     static func category(for token: ApplicationToken) -> AppCategory {
         all().first(where: { $0.token == token })?.category ?? defaultCategory
     }
 
     static func set(_ category: AppCategory, for token: ApplicationToken) {
-        var list = all().filter { $0.token != token }
-        list.append(TokenCategory(token: token, category: category))
+        set([(token, category)])
+    }
+
+    static func set(_ changes: [(ApplicationToken, AppCategory)]) {
+        let tokens = Set(changes.map { $0.0 })
+        var list = all().filter { !tokens.contains($0.token) }
+        list += changes.map { TokenCategory(token: $0.0, category: $0.1) }
         save(list)
     }
 

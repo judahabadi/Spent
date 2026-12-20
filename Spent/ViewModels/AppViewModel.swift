@@ -144,7 +144,13 @@ final class AppViewModel {
 
     // Sets a tracked app's category and refreshes both receipts.
     func setCategory(_ category: AppCategory, for token: ApplicationToken) {
-        TokenCategoryStore.set(category, for: token)
+        setCategories([(token, category)])
+    }
+
+    // Sets categories for several apps at once (tracked or not) and refreshes.
+    func setCategories(_ changes: [(ApplicationToken, AppCategory)]) {
+        guard !changes.isEmpty else { return }
+        TokenCategoryStore.set(changes)
         reportRefreshID = UUID()
         Task { await loadTodayReceipt() }
     }
