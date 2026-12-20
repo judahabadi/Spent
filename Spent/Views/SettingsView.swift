@@ -7,6 +7,8 @@ struct SettingsView: View {
     @State private var showDeleteConfirm = false
     @State private var showAppSelection = false
     @State private var showPaywall = false
+    @State private var restoreMessage: String?
+    @State private var versionTaps = 0
 
     var body: some View {
         NavigationStack {
@@ -18,6 +20,7 @@ struct SettingsView: View {
                 accountSection
                 subscriptionSection
                 dataSection
+                legalSection
                 diagnosticSection
             }
             .navigationTitle("Settings")
@@ -117,6 +120,11 @@ struct SettingsView: View {
                     ForEach(SpentSettings.RatePeriod.allCases, id: \.self) { p in
                         Text(p.label).tag(p)
                     }
+                }
+                if appVM.settings.ratePeriod != .hourly {
+                    Text("= \(CalculationEngine.formatCurrency(appVM.settings.hourlyRate))/hr (\(Int(appVM.settings.ratePeriod.hours)) work hours per \(appVM.settings.ratePeriod.unit))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -296,15 +304,70 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Button("Restore Purchases") {
-                    Task { try? await appVM.storeKit.restorePurchases() }
-                }
             } else {
                 Button { showPaywall = true } label: {
                     Text("Unlock Full Receipt — $1/mo")
                         .foregroundStyle(.primary)
                 }
             }
+            Button("Restore Purchases") {
+                Task { await restore() }
+            }
+            if let restoreMessage {
+                Text(restoreMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var legalSection: some View {
+        Section("About") {
+            Link("Terms of Use", destination: LegalLinks.terms)
+            Link("Privacy Policy", destination: LegalLinks.privacy)
+            Link("Manage Subscription", destination: URL(string: "https://apps.apple.com/account/subscriptions")!)
+            HStack {
+                Text("Version")
+                Spacer()
+                Text(appVersion).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { versionTapped() }
+            if appVM.storeKit.devUnlockEnabled {
+                Text("Developer premium unlock: ON (test builds only). Tap version 7× to turn off.")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var appVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(v) (\(b))"
+    }
+
+    // Hidden: 7 taps on the version toggles premium in TestFlight builds only.
+    private func versionTapped() {
+        guard StoreKitService.isSandboxInstall else { return }
+        versionTaps += 1
+        guard versionTaps >= 7 else { return }
+        versionTaps = 0
+        let turnOn = !appVM.storeKit.devUnlockEnabled
+        Task {
+            await appVM.storeKit.setDevUnlock(turnOn)
+            await appVM.loadTodayReceipt()   // republishes isDegraded to the receipt + widget
+        }
+    }
+
+    private func restore() async {
+        do {
+            switch try await appVM.storeKit.restorePurchases() {
+            case .restored: restoreMessage = "Subscription restored."
+            case .nothingToRestore: restoreMessage = "No active subscription found for this Apple ID."
+            }
+        } catch {
+            restoreMessage = error.localizedDescription
         }
     }
 }

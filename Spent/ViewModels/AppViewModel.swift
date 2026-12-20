@@ -392,6 +392,15 @@ struct SpentSettings: Codable {
         }
 
         var label: String { rawValue }
+
+        var unit: String {
+            switch self {
+            case .hourly: return "hour"
+            case .daily: return "day"
+            case .weekly: return "week"
+            case .monthly: return "month"
+            }
+        }
     }
 }
 

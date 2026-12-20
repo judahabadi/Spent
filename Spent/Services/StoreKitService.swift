@@ -14,7 +14,42 @@ final class StoreKitService {
     static let standardProductID = "app.spent.standard.monthly"
     static let studentProductID = "app.spent.student.monthly"
 
+    /// True only for Xcode debug runs and the simulator. These builds get every
+    /// premium feature unlocked so testing isn't blocked by the paywall.
+    /// TestFlight and App Review builds are NOT unlocked: App Review installs
+    /// carry a sandbox receipt too, and reviewers must be able to see and buy
+    /// the subscription.
+    static let isTestBuild: Bool = {
+        #if DEBUG || targetEnvironment(simulator)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
+    /// TestFlight (and App Review) installs carry a sandbox receipt. Only there
+    /// can the hidden developer unlock be turned on: tap the version number in
+    /// Settings 7 times. App Store installs never honor it.
+    static let isSandboxInstall: Bool =
+        isTestBuild || Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+
+    private static let devUnlockKey = "spent.devPremiumUnlock"
+
+    /// Hidden developer unlock, honored only in sandbox installs.
+    var devUnlockEnabled: Bool {
+        Self.isSandboxInstall && UserDefaults.standard.bool(forKey: Self.devUnlockKey)
+    }
+
+    func setDevUnlock(_ on: Bool) async {
+        guard Self.isSandboxInstall else { return }
+        UserDefaults.standard.set(on, forKey: Self.devUnlockKey)
+        await updateSubscriptionStatus()
+    }
+
+    enum RestoreResult { case restored, nothingToRestore }
+
     init() {
+        if Self.isTestBuild || devUnlockEnabled { isSubscribed = true }
         updateListenerTask = listenForTransactions()
         Task { await loadProducts() }
         Task { await updateSubscriptionStatus() }
@@ -68,7 +103,7 @@ final class StoreKitService {
             }
         }
 
-        let finalActive = hasActive
+        let finalActive = hasActive || Self.isTestBuild || devUnlockEnabled
         let finalTrialing = hasTrialing
         let finalExpiry = expiry
         await MainActor.run {
@@ -78,9 +113,11 @@ final class StoreKitService {
         }
     }
 
-    func restorePurchases() async throws {
+    @discardableResult
+    func restorePurchases() async throws -> RestoreResult {
         try await AppStore.sync()
         await updateSubscriptionStatus()
+        return isSubscribed ? .restored : .nothingToRestore
     }
 
     private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
@@ -99,4 +136,13 @@ final class StoreKitService {
             }
         }
     }
+}
+
+/// Links Apple requires on the paywall and in Settings (Guideline 3.1.2).
+enum LegalLinks {
+    /// Apple's standard EULA. Swap for your own terms page if you publish one.
+    static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    /// TODO before submitting: must be a live, public page. Enter the same URL
+    /// in App Store Connect > App Information > Privacy Policy URL.
+    static let privacy = URL(string: "https://spent.app/privacy")!
 }
