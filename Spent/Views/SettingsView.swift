@@ -275,6 +275,10 @@ struct SettingsView: View {
         let trackedCount = ud?.integer(forKey: "spent.apps.count") ?? 0
         let inExtensions = FileManager.default.fileExists(
             atPath: Bundle.main.bundlePath + "/Extensions/SpentActivityReport.appex")
+        // Category saves, to see what survives an update.
+        let savedCats = TokenCategoryStore.all()
+        let listedCount = ListedAppTokens.all().count
+        let tappedCount = TappedOverrides.all().count
 
         return Section("Diagnostics") {
             diagRow("Auth status", authStatus, authOK ? .green : .red)
@@ -283,6 +287,10 @@ struct SettingsView: View {
             diagRow("Monitor last fired", monitorFired, intervalEndDate != nil ? .green : .secondary)
             diagRow("Last threshold", thresholdFired, thresholdTs > 0 ? .green : .secondary)
             diagRow("Report extension", inExtensions ? "installed ✓" : "missing ✗", inExtensions ? .green : .red)
+            diagRow("Saved categories", "\(savedCats.count)", .secondary)
+            diagRow("Apps list apps", "\(listedCount)", .secondary)
+            diagRow("Receipt taps (app)", "\(tappedCount)", .secondary)
+            diagRow("Build", appVersion, .secondary)
         }
     }
 
