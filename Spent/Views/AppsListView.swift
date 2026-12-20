@@ -2,10 +2,10 @@ import SwiftUI
 import FamilyControls
 import ManagedSettings
 
-// Every app Spent knows about, one row each, with a Spent / Neutral / Invested
-// menu. iOS never hands an app a list of installed apps, so "knows about" means
-// tracked apps plus any app the user has added here through Apple's picker.
-// (The receipt itself can't save taps: the report extension is sandboxed.)
+// The receipt's "+" page. Apple's picker lists every app on the phone with a
+// circle to check or uncheck (iOS never hands apps a list of installed apps,
+// so the picker is the only way to show them). Saved apps are the only ones
+// shown on the receipt, and each gets a Spent / Neutral / Invested menu here.
 struct AppsListView: View {
     @Environment(AppViewModel.self) private var appVM
     @Environment(\.dismiss) private var dismiss
@@ -19,28 +19,35 @@ struct AppsListView: View {
         NavigationStack {
             List {
                 if tokens.isEmpty {
-                    Text("No apps yet. Tap + to add apps from your phone.")
+                    Text("No apps picked, so the receipt shows every app you use. Tap Select apps to choose which ones show.")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
                 Section {
-                    ForEach(tokens, id: \.self) { token in
-                        AutoCategoryRow(token: token, category: Binding(
-                            get: { categories[token] },
-                            set: { newValue in
-                                categories[token] = newValue
-                                if let newValue {
-                                    appVM.setCategory(newValue, for: token)
-                                } else {
-                                    ListedAppTokens.add(token)
-                                    appVM.clearCategories([token])
+                    Button(tokens.isEmpty ? "Select apps" : "Select apps (\(tokens.count))") { openPicker() }
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                }
+                if !tokens.isEmpty {
+                    Section {
+                        ForEach(tokens, id: \.self) { token in
+                            AutoCategoryRow(token: token, category: Binding(
+                                get: { categories[token] },
+                                set: { newValue in
+                                    categories[token] = newValue
+                                    if let newValue {
+                                        appVM.setCategory(newValue, for: token)
+                                    } else {
+                                        appVM.clearCategories([token])
+                                    }
                                 }
-                            }
-                        ))
+                            ))
+                        }
+                    } header: {
+                        Text("On your receipt")
+                    } footer: {
+                        Text("Spent costs you money. Invested earns it back. Neutral doesn't count. Auto: social, video and games count as Spent, everything else Neutral.")
+                            .font(.system(size: 11, design: .monospaced))
                     }
-                } footer: {
-                    Text("Spent costs you money. Invested earns it back. Neutral doesn't count. Auto: social, video and games count as Spent, everything else Neutral.")
-                        .font(.system(size: 11, design: .monospaced))
                 }
                 Section {
                     Button("Choose tracked apps") { showTracking = true }
@@ -50,50 +57,46 @@ struct AppsListView: View {
             .navigationTitle("Apps")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        // Open with every listed app already checked.
-                        var selection = FamilyActivitySelection()
-                        selection.applicationTokens = Set(tokens)
-                        pickerSelection = selection
-                        showPicker = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("Add apps")
                 }
             }
             .sheet(isPresented: $showPicker) {
                 NavigationStack {
-                    FamilyActivityPicker(footerText: "Apps only. Websites you pick are ignored.", selection: $pickerSelection)
-                        .navigationTitle("Choose Apps")
+                    FamilyActivityPicker(footerText: "Check the apps to show on your receipt. Websites are ignored.", selection: $pickerSelection)
+                        .navigationTitle("Select Apps")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Cancel") { showPicker = false }
                             }
                             ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { applyPicked() }
+                                Button("Save") { savePicked() }
                             }
                         }
                 }
             }
         }
-        .sheet(isPresented: $showTracking, onDismiss: load) {
+        .sheet(isPresented: $showTracking) {
             AppSelectionView()
         }
         .fontDesign(.monospaced)
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            // First visit: go straight to the select list.
+            if tokens.isEmpty { openPicker() }
+        }
+    }
+
+    private func openPicker() {
+        var selection = FamilyActivitySelection()
+        selection.applicationTokens = Set(tokens)
+        pickerSelection = selection
+        showPicker = true
     }
 
     private func load() {
-        let tracked = TrackedAppTokens.all()
-        let stored = TokenCategoryStore.all().map(\.token)
-        var seen = Set<ApplicationToken>()
-        tokens = (tracked + stored + ListedAppTokens.all()).filter { seen.insert($0).inserted }
+        tokens = ListedAppTokens.all()
         var map: [ApplicationToken: AppCategory] = [:]
         for token in tokens {
             if let saved = TokenCategoryStore.storedCategory(for: token) {
@@ -103,17 +106,17 @@ struct AppsListView: View {
         categories = map
     }
 
-    // Newly checked apps start on Auto: the receipt picks Spent for social,
-    // video and games (by bundle ID), Neutral for the rest. Unchecked apps
-    // leave the list, except tracked apps, which stay.
-    private func applyPicked() {
+    // Checked apps are the receipt's apps. Unchecked apps keep their saved
+    // category, so checking them again later brings it back.
+    private func savePicked() {
         let picked = pickerSelection.applicationTokens
-        let tracked = Set(TrackedAppTokens.all())
-        let removed = tokens.filter { !picked.contains($0) && !tracked.contains($0) }
-        ListedAppTokens.save(Array(picked))
-        if !removed.isEmpty { appVM.clearCategories(removed) }
+        // Keep the existing order; append newly checked apps.
+        let kept = tokens.filter { picked.contains($0) }
+        let added = picked.filter { !kept.contains($0) }
+        ListedAppTokens.save(kept + Array(added))
         showPicker = false
         load()
+        appVM.reportRefreshID = UUID()
     }
 }
 

@@ -26,13 +26,15 @@ struct ReceiptReportView: View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         let start = cal.date(byAdding: .day, value: -(period.days - 1), to: today) ?? today
-        // No `applications:` filter — the receipt shows every app actually used,
-        // not just the tracked selection.
-        return DeviceActivityFilter(
-            segment: .daily(during: DateInterval(start: start, end: .now)),
-            users: .all,
-            devices: includeAllDevices ? .all : .init([.iPhone])
-        )
+        let segment = DeviceActivityFilter.SegmentInterval.daily(during: DateInterval(start: start, end: .now))
+        let devices: DeviceActivityFilter.Devices = includeAllDevices ? .all : .init([.iPhone])
+        // Apps picked with the receipt's "+" are the only ones shown. With none
+        // picked, the receipt shows every app actually used.
+        let picked = Set(ListedAppTokens.all())
+        if picked.isEmpty {
+            return DeviceActivityFilter(segment: segment, users: .all, devices: devices)
+        }
+        return DeviceActivityFilter(segment: segment, users: .all, devices: devices, applications: picked)
     }
 
     var body: some View {
