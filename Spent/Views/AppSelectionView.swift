@@ -57,7 +57,7 @@ struct AppSelectionView: View {
 
     private var pickStep: some View {
         VStack(spacing: 0) {
-            FamilyActivityPicker(selection: $selection)
+            FamilyActivityPicker(footerText: "Apps only. Websites you pick are ignored.", selection: $selection)
 
             if selection.applicationTokens.isEmpty && !selection.categoryTokens.isEmpty {
                 note("Pick individual apps rather than whole categories — Spent tracks each app separately.")

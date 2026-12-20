@@ -93,7 +93,10 @@ final class ScreenTimeService {
         defaults?.set(tokens.count, forKey: "spent.apps.count")
 
         // Persist the full selection so reopening the picker pre-selects current apps.
-        if let data = try? JSONEncoder().encode(selection) {
+        // Apps only: drop any websites picked in Apple's picker.
+        var appsOnly = selection
+        appsOnly.webDomainTokens = []
+        if let data = try? JSONEncoder().encode(appsOnly) {
             defaults?.set(data, forKey: "spent.apps.selection")
         }
 
