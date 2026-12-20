@@ -132,6 +132,8 @@ struct TotalActivityView: View {
     @State private var printed = false
 
     var body: some View {
+        // App lines scroll; the subtotal / total block is pinned to the bottom
+        // so it never scrolls out of view.
         ScrollView {
             VStack(spacing: 0) {
                 header
@@ -142,23 +144,36 @@ struct TotalActivityView: View {
                 section("SPENT", apps(.spent), sign: "")
                 section("INVESTED", apps(.invested), sign: "-")
                 section("NEUTRAL", apps(.neutral), sign: nil)
-                DashedDivider()
-                totals
-                footerNote
+                Spacer().frame(height: 12)
             }
             .background(Color(.secondarySystemBackground))
-            .clipShape(TornEdgeShape())
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
             .padding(.horizontal, 20)
-            .padding(.bottom, 24)
-            // "Printing" effect: the receipt slides down out of the header.
-            .offset(y: printed ? 0 : -40)
-            .opacity(printed ? 1 : 0)
+            .padding(.bottom, 12)
         }
         .background(Color(.systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            pinnedTotals
+        }
+        // "Printing" effect: the receipt slides down out of the header.
+        .offset(y: printed ? 0 : -40)
+        .opacity(printed ? 1 : 0)
         .onAppear {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { printed = true }
         }
+    }
+
+    private var pinnedTotals: some View {
+        VStack(spacing: 0) {
+            DashedDivider()
+            totals
+            footerNote
+        }
+        .background(Color(.secondarySystemBackground))
+        .clipShape(TornEdgeShape())
+        .shadow(color: .black.opacity(0.12), radius: 8, y: -2)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 8)
+        .background(Color(.systemBackground))
     }
 
     private var header: some View {
@@ -227,8 +242,8 @@ struct TotalActivityView: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        .padding(.bottom, 28) // room for the torn edge
+        .padding(.top, 2)
+        .padding(.bottom, 16) // room for the torn edge
     }
 
     private var subtitle: String {
