@@ -121,6 +121,11 @@ struct SettingsView: View {
                         Text(p.label).tag(p)
                     }
                 }
+                if appVM.settings.ratePeriod != .hourly {
+                    Text("= \(CalculationEngine.formatCurrency(appVM.settings.hourlyRate))/hr (\(Int(appVM.settings.ratePeriod.hours)) work hours per \(appVM.settings.ratePeriod.unit))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

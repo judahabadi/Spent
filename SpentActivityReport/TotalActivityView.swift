@@ -162,6 +162,12 @@ struct TotalActivityView: View {
             Text(subtitle)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
+            if rate > 0 {
+                // Shows the rate actually used, so "$60 per day" isn't mistaken for "$60/hr".
+                Text("AT \(currency(rate))/HR")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
