@@ -60,7 +60,7 @@ struct AppsListView: View {
             }
             .sheet(isPresented: $showPicker) {
                 NavigationStack {
-                    FamilyActivityPicker(selection: $pickerSelection)
+                    FamilyActivityPicker(footerText: "Apps only. Websites you pick are ignored.", selection: $pickerSelection)
                         .navigationTitle("Add Apps")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
