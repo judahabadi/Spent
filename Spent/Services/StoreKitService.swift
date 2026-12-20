@@ -27,10 +27,29 @@ final class StoreKitService {
         #endif
     }()
 
+    /// TestFlight (and App Review) installs carry a sandbox receipt. Only there
+    /// can the hidden developer unlock be turned on: tap the version number in
+    /// Settings 7 times. App Store installs never honor it.
+    static let isSandboxInstall: Bool =
+        isTestBuild || Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+
+    private static let devUnlockKey = "spent.devPremiumUnlock"
+
+    /// Hidden developer unlock, honored only in sandbox installs.
+    var devUnlockEnabled: Bool {
+        Self.isSandboxInstall && UserDefaults.standard.bool(forKey: Self.devUnlockKey)
+    }
+
+    func setDevUnlock(_ on: Bool) async {
+        guard Self.isSandboxInstall else { return }
+        UserDefaults.standard.set(on, forKey: Self.devUnlockKey)
+        await updateSubscriptionStatus()
+    }
+
     enum RestoreResult { case restored, nothingToRestore }
 
     init() {
-        if Self.isTestBuild { isSubscribed = true }
+        if Self.isTestBuild || devUnlockEnabled { isSubscribed = true }
         updateListenerTask = listenForTransactions()
         Task { await loadProducts() }
         Task { await updateSubscriptionStatus() }
@@ -84,7 +103,7 @@ final class StoreKitService {
             }
         }
 
-        let finalActive = hasActive || Self.isTestBuild
+        let finalActive = hasActive || Self.isTestBuild || devUnlockEnabled
         let finalTrialing = hasTrialing
         let finalExpiry = expiry
         await MainActor.run {
