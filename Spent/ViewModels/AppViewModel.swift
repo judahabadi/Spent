@@ -147,6 +147,13 @@ final class AppViewModel {
         setCategories([(token, category)])
     }
 
+    // Forgets saved categories so those apps go back to automatic sorting.
+    func clearCategories(_ tokens: [ApplicationToken]) {
+        TokenCategoryStore.remove(tokens)
+        reportRefreshID = UUID()
+        Task { await loadTodayReceipt() }
+    }
+
     // Receipt row-tap experiment: the report extension opens spent://category?...
     func handleOpenURL(_ url: URL) {
         if TappedOverrides.handle(url) {

@@ -50,7 +50,10 @@ struct AppsListView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        pickerSelection = FamilyActivitySelection()
+                        // Open with every listed app already checked.
+                        var selection = FamilyActivitySelection()
+                        selection.applicationTokens = Set(tokens)
+                        pickerSelection = selection
                         showPicker = true
                     } label: {
                         Image(systemName: "plus")
@@ -61,14 +64,14 @@ struct AppsListView: View {
             .sheet(isPresented: $showPicker) {
                 NavigationStack {
                     FamilyActivityPicker(footerText: "Apps only. Websites you pick are ignored.", selection: $pickerSelection)
-                        .navigationTitle("Add Apps")
+                        .navigationTitle("Choose Apps")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Cancel") { showPicker = false }
                             }
                             ToolbarItem(placement: .confirmationAction) {
-                                Button("Add") { addPicked() }
+                                Button("Done") { applyPicked() }
                             }
                         }
                 }
@@ -91,10 +94,15 @@ struct AppsListView: View {
         })
     }
 
-    // New apps start as Neutral; the user flips them from the list.
-    private func addPicked() {
-        let new = pickerSelection.applicationTokens.filter { !tokens.contains($0) }
+    // Newly checked apps start as Neutral. Unchecked apps leave the list
+    // (back to automatic sorting), except tracked apps, which stay.
+    private func applyPicked() {
+        let picked = pickerSelection.applicationTokens
+        let new = picked.filter { !tokens.contains($0) }
+        let tracked = Set(TrackedAppTokens.all())
+        let removed = tokens.filter { !picked.contains($0) && !tracked.contains($0) }
         appVM.setCategories(new.map { ($0, AppCategory.neutral) })
+        if !removed.isEmpty { appVM.clearCategories(removed) }
         showPicker = false
         load()
     }
