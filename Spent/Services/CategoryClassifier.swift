@@ -69,6 +69,9 @@ struct CategoryClassifier: Codable {
 struct TokenCategory: Codable {
     var token: ApplicationToken
     var category: AppCategory
+    /// When the user picked it (nil for automatic entries). The receipt uses
+    /// it so the newest choice wins over a receipt-row tap.
+    var updated: Date? = nil
 }
 
 // Category per tracked app, keyed by its Screen Time token. Shared with the
@@ -102,7 +105,7 @@ enum TokenCategoryStore {
     static func set(_ changes: [(ApplicationToken, AppCategory)]) {
         let tokens = Set(changes.map { $0.0 })
         var list = all().filter { !tokens.contains($0.token) }
-        list += changes.map { TokenCategory(token: $0.0, category: $0.1) }
+        list += changes.map { TokenCategory(token: $0.0, category: $0.1, updated: .now) }
         save(list)
     }
 
