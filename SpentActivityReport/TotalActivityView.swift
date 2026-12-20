@@ -550,7 +550,7 @@ enum TappedOverrides {
 // 0. receipt row tap (bundle ID), newest choice wins
 // 1. per-app token override (set in the app's Categories screen / app picker)
 // 2. legacy bundle-ID override
-// 3. bundle-ID heuristic
+// 3. smart default: social / video / games -> Spent, else Neutral
 // Do NOT use categoryActivity.category.localizedDisplayName — crashes for
 // individual (non-family) authorization.
 struct ReportClassifier {
@@ -584,21 +584,38 @@ struct ReportClassifier {
         return Self.heuristic(bundleID: bundleID)
     }
 
+    // Smart default for apps the user never categorized: social, video and
+    // games start as Spent, everything else starts as Neutral. Bundle IDs only,
+    // because Apple's category name crashes the extension (see above).
     static func heuristic(bundleID: String) -> AppCategory {
         let id = bundleID.lowercased()
-        let spent = ["facebook", "instagram", "twitter", "snapchat", "tiktok", "bytedance",
-                     "reddit", "discord", "telegram", "whatsapp", "messenger",
-                     "netflix", "youtube", "hulu", "disneyplus", "twitch", "spotify",
-                     "tinder", "bumble", "hinge", "mobilesafari", "chrome", "firefox",
-                     "brave", "opera", "duckduckgo", "roblox", "minecraft", "fortnite"]
-        let invested = ["notion", "evernote", "todoist", "things", "omnifocus",
-                        "slack", "zoom", "msteams", "webex", "duolingo", "khanacademy",
-                        "coursera", "udemy", "kindle", "strava", "myfitnesspal",
-                        "headspace", "calm", "xcode", "github", "pages", "numbers",
-                        "keynote", "word", "excel", "mobilenotes", "reminders",
-                        "photoshop", "lightroom"]
-        if spent.contains(where: { id.contains($0) }) { return .spent }
-        if invested.contains(where: { id.contains($0) }) { return .invested }
+        if spentExact.contains(id) { return .spent }
+        if spentPrefixes.contains(where: { id.hasPrefix($0) }) { return .spent }
+        if spentKeywords.contains(where: { id.contains($0) }) { return .spent }
         return .neutral
     }
+
+    // Social
+    private static let socialKeywords = [
+        "facebook", "instagram", "burbn", "twitter", "atebits", "snapchat", "toyopagroup",
+        "tiktok", "musically", "zhiliaoapp", "bytedance", "reddit", "discord",
+        "pinterest", "tumblr", "bereal", "lemon8", "bluesky", "mastodon",
+        "telegram", "whatsapp", "messenger", "wechat", "tencent.xin"
+    ]
+    // Entertainment / video
+    private static let videoKeywords = [
+        "youtube", "netflix", "hulu", "disneyplus", "disney.plus", "twitch",
+        "primevideo", "hbo", "wbd", "peacock", "paramount", "cbs.app",
+        "crunchyroll", "plutotv", "tubi", "vimeo", "rumble"
+    ]
+    // Games
+    private static let gameKeywords = [
+        "roblox", "minecraft", "mojang", "fortnite", "epicgames", "supercell",
+        "candycrush", "pokemon", "niantic", "mihoyo", "hoyoverse", "genshin",
+        "pubg", "callofduty", "activision", "miniclip", "rovio", "zynga",
+        "playrix", "scopely", "moonactive", "playtika", "voodoo", "ketchapp", "game"
+    ]
+    private static let spentKeywords = socialKeywords + videoKeywords + gameKeywords
+    private static let spentPrefixes = ["com.king.", "com.ea.", "com.tencent.ig", "com.amazon.aiv", "com.chess."]
+    private static let spentExact: Set<String> = ["com.apple.tv", "com.apple.arcade"]
 }

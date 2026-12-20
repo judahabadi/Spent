@@ -25,16 +25,21 @@ struct AppsListView: View {
                 }
                 Section {
                     ForEach(tokens, id: \.self) { token in
-                        CategoryRow(token: token, category: Binding(
-                            get: { categories[token] ?? .neutral },
+                        AutoCategoryRow(token: token, category: Binding(
+                            get: { categories[token] },
                             set: { newValue in
                                 categories[token] = newValue
-                                appVM.setCategory(newValue, for: token)
+                                if let newValue {
+                                    appVM.setCategory(newValue, for: token)
+                                } else {
+                                    ListedAppTokens.add(token)
+                                    appVM.clearCategories([token])
+                                }
                             }
                         ))
                     }
                 } footer: {
-                    Text("Spent costs you money. Invested earns it back. Neutral doesn't count.")
+                    Text("Spent costs you money. Invested earns it back. Neutral doesn't count. Auto: social, video and games count as Spent, everything else Neutral.")
                         .font(.system(size: 11, design: .monospaced))
                 }
                 Section {
@@ -88,22 +93,72 @@ struct AppsListView: View {
         let tracked = TrackedAppTokens.all()
         let stored = TokenCategoryStore.all().map(\.token)
         var seen = Set<ApplicationToken>()
-        tokens = (tracked + stored).filter { seen.insert($0).inserted }
-        categories = Dictionary(uniqueKeysWithValues: tokens.map {
-            ($0, TokenCategoryStore.storedCategory(for: $0) ?? (tracked.contains($0) ? TokenCategoryStore.defaultCategory : .neutral))
-        })
+        tokens = (tracked + stored + ListedAppTokens.all()).filter { seen.insert($0).inserted }
+        var map: [ApplicationToken: AppCategory] = [:]
+        for token in tokens {
+            if let saved = TokenCategoryStore.storedCategory(for: token) {
+                map[token] = saved
+            }
+        }
+        categories = map
     }
 
-    // Newly checked apps start as Neutral. Unchecked apps leave the list
-    // (back to automatic sorting), except tracked apps, which stay.
+    // Newly checked apps start on Auto: the receipt picks Spent for social,
+    // video and games (by bundle ID), Neutral for the rest. Unchecked apps
+    // leave the list, except tracked apps, which stay.
     private func applyPicked() {
         let picked = pickerSelection.applicationTokens
-        let new = picked.filter { !tokens.contains($0) }
         let tracked = Set(TrackedAppTokens.all())
         let removed = tokens.filter { !picked.contains($0) && !tracked.contains($0) }
-        appVM.setCategories(new.map { ($0, AppCategory.neutral) })
+        ListedAppTokens.save(Array(picked))
         if !removed.isEmpty { appVM.clearCategories(removed) }
         showPicker = false
         load()
+    }
+}
+
+// Spent / Neutral / Invested, plus Auto (no saved choice).
+struct AutoCategoryRow: View {
+    let token: ApplicationToken
+    @Binding var category: AppCategory?
+
+    var body: some View {
+        HStack {
+            Label(token)
+                .labelStyle(.titleAndIcon)
+                .font(.system(size: 13, design: .monospaced))
+                .lineLimit(1)
+            Spacer()
+            Picker("", selection: $category) {
+                Text("Auto").tag(AppCategory?.none)
+                ForEach(AppCategory.allCases, id: \.self) { cat in
+                    Text(cat.rawValue).tag(AppCategory?.some(cat))
+                }
+            }
+            .pickerStyle(.menu)
+            .font(.system(size: 12, design: .monospaced))
+        }
+    }
+}
+
+// Apps added in the Apps list. Ones with no saved category show as Auto.
+enum ListedAppTokens {
+    private static let key = "spent.apps.listed"
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
+
+    static func all() -> [ApplicationToken] {
+        guard let data = suite?.data(forKey: key),
+              let list = try? JSONDecoder().decode([ApplicationToken].self, from: data) else { return [] }
+        return list
+    }
+
+    static func add(_ token: ApplicationToken) {
+        var list = all()
+        if !list.contains(token) { list.append(token); save(list) }
+    }
+
+    static func save(_ tokens: [ApplicationToken]) {
+        guard let data = try? JSONEncoder().encode(tokens) else { return }
+        suite?.set(data, forKey: key)
     }
 }
