@@ -129,30 +129,36 @@ struct TotalActivityView: View {
         Double(max(0, minutes(.spent) - minutes(.invested))) / 60.0 * 0.152
     }
 
+    @State private var printed = false
+
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
                 header
-                Divider()
+                DashedDivider()
                 if configuration.apps.isEmpty {
-                    Text("NO SCREEN TIME YET")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 24)
+                    emptyState
                 }
                 section("SPENT", apps(.spent), sign: "")
                 section("INVESTED", apps(.invested), sign: "-")
                 section("NEUTRAL", apps(.neutral), sign: nil)
-                Divider()
+                DashedDivider()
                 totals
+                footerNote
             }
             .background(Color(.secondarySystemBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 2))
-            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color(.separator), lineWidth: 0.5))
+            .clipShape(TornEdgeShape())
+            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
+            // "Printing" effect: the receipt slides down out of the header.
+            .offset(y: printed ? 0 : -40)
+            .opacity(printed ? 1 : 0)
         }
         .background(Color(.systemBackground))
+        .onAppear {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { printed = true }
+        }
     }
 
     private var header: some View {
@@ -162,9 +168,67 @@ struct TotalActivityView: View {
             Text(subtitle)
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
+            if !configuration.apps.isEmpty {
+                heroTotal
+                    .padding(.top, 14)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
+    }
+
+    // The big number: the first thing the eye lands on.
+    private var heroTotal: some View {
+        let label: String
+        let value: String
+        let color: Color
+        if isStudent {
+            label = "GPA IMPACT"
+            value = String(format: "-%.2f", gpaImpact)
+            color = gpaImpact > 0 ? .red : .green
+        } else {
+            label = net <= 0 ? "YOU EARNED" : "TOTAL DUE"
+            value = net <= 0 ? "+" + currency(abs(net)) : currency(net)
+            color = net <= 0 ? .green : .red
+        }
+        return VStack(spacing: 2) {
+            Text(label)
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .foregroundStyle(.secondary)
+            Text(degraded ? (isStudent ? "--.--" : "$--.--") : value)
+                .font(.system(size: 44, weight: .heavy, design: .monospaced))
+                .foregroundStyle(color)
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+                .blur(radius: degraded ? 6 : 0)
+                .contentTransition(.numericText())
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 6) {
+            Text("NOTHING SPENT YET")
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+            Text("Your receipt fills in as you use your phone.")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+    }
+
+    private var footerNote: some View {
+        VStack(spacing: 4) {
+            Text("THANK YOU FOR YOUR TIME")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+            Text("*** NO REFUNDS ***")
+                .font(.system(size: 9, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 28) // room for the torn edge
     }
 
     private var subtitle: String {
@@ -233,14 +297,14 @@ struct TotalActivityView: View {
             if isStudent {
                 totalRow("TIME SPENT", value: duration(minutes(.spent)), color: .primary)
                 totalRow("TIME INVESTED", value: duration(minutes(.invested)), color: .green)
-                Divider().padding(.vertical, 6)
+                DashedDivider().padding(.vertical, 6)
                 totalRow("GPA IMPACT",
                          value: degraded ? "--.--" : String(format: "-%.2f", gpaImpact),
                          color: gpaImpact > 0 ? .red : .green, bold: true)
             } else {
                 totalRow("SUBTOTAL SPENT", value: degraded ? "$--.--" : currency(spentCost), color: .primary)
                 totalRow("INVESTED CREDIT", value: degraded ? "$--.--" : "-" + currency(investedCredit), color: .green)
-                Divider().padding(.vertical, 6)
+                DashedDivider().padding(.vertical, 6)
                 totalRow(net <= 0 ? "YOU EARNED" : "TOTAL DUE",
                          value: degraded ? "$--.--" : (net <= 0 ? "+" + currency(abs(net)) : currency(net)),
                          color: net <= 0 ? .green : .red, bold: true)
@@ -269,6 +333,50 @@ struct TotalActivityView: View {
     private func duration(_ minutes: Int) -> String {
         let h = minutes / 60, m = minutes % 60
         return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+}
+
+// MARK: - Paper details
+
+/// Rectangle with a torn, zigzag bottom edge, like a till receipt.
+struct TornEdgeShape: Shape {
+    var toothWidth: CGFloat = 12
+    var toothHeight: CGFloat = 6
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        let count = max(1, Int(rect.width / toothWidth))
+        let w = rect.width / CGFloat(count)
+        for i in 0..<count {
+            let x = rect.maxX - CGFloat(i) * w
+            p.addLine(to: CGPoint(x: x - w / 2, y: rect.maxY - toothHeight))
+            p.addLine(to: CGPoint(x: x - w, y: rect.maxY))
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Dashed rule used between receipt sections.
+struct DashedDivider: View {
+    var body: some View {
+        Line()
+            .stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .foregroundStyle(Color(.separator))
+            .frame(height: 1)
+            .padding(.horizontal, 12)
+    }
+
+    private struct Line: Shape {
+        func path(in rect: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            return p
+        }
     }
 }
 

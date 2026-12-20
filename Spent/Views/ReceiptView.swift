@@ -35,6 +35,8 @@ struct ReceiptView: View {
             // the only place iOS lets exact Screen Time data be shown.
             ReceiptReportView(period: appVM.selectedPeriod, refreshID: appVM.reportRefreshID)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // A soft "print" tap whenever a fresh receipt is drawn.
+                .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.6), trigger: appVM.reportRefreshID)
             footer
         }
     }
@@ -106,6 +108,7 @@ struct ReceiptView: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
+        .sensoryFeedback(.selection, trigger: appVM.selectedPeriod)
     }
 
     @ViewBuilder
@@ -127,9 +130,13 @@ struct ReceiptView: View {
     private var streakRow: some View {
         HStack {
             Spacer()
-            Text("STREAK: \u{1F525} \(appVM.streak.currentStreak) DAYS")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
+            if appVM.streak.currentStreak > 0 {
+                Text("\u{1F525} \(appVM.streak.currentStreak)-DAY STREAK")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color(.secondarySystemBackground), in: Capsule())
+            }
             Spacer()
         }
     }
