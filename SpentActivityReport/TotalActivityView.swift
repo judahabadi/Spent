@@ -111,13 +111,16 @@ struct ReportApp: Identifiable {
 
 struct TotalActivityView: View {
     let configuration: TotalActivityReport.ReceiptConfiguration
+    @Environment(\.openURL) private var openURL
+    // Row-tap experiment: categories picked on the receipt this session.
+    @State private var tapped: [String: AppCategory] = [:]
 
     private var rate: Double { configuration.settings.hourlyRate }
     private var isStudent: Bool { configuration.settings.userMode.isStudent }
     private var degraded: Bool { configuration.isDegraded }
 
     private func apps(_ category: AppCategory) -> [ReportApp] {
-        configuration.apps.filter { $0.category == category }.sorted { $0.seconds > $1.seconds }
+        configuration.apps.filter { (tapped[$0.id] ?? $0.category) == category }.sorted { $0.seconds > $1.seconds }
     }
     private func minutes(_ category: AppCategory) -> Int {
         apps(category).reduce(0) { $0 + $1.minutes }
@@ -275,7 +278,37 @@ struct TotalActivityView: View {
         }
     }
 
+    // EXPERIMENT: tap a row to change its category. Apple sandboxes this
+    // extension, so saving may not work. We try three things at once:
+    // 1. move the row on screen right away (this session only),
+    // 2. write the choice to the App Group (likely blocked),
+    // 3. open spent://category?bundle=…&cat=… so the app saves it (may be blocked).
     private func lineItem(_ app: ReportApp, sign: String?) -> some View {
+        Menu {
+            ForEach(AppCategory.allCases, id: \.self) { cat in
+                Button(cat.rawValue) { recategorize(app, to: cat) }
+            }
+        } label: {
+            lineItemRow(app, sign: sign)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func recategorize(_ app: ReportApp, to category: AppCategory) {
+        tapped[app.id] = category
+        guard app.bundleID != "unknown" else { return }
+        TappedOverrides.set(category, for: app.bundleID)
+        var components = URLComponents()
+        components.scheme = "spent"
+        components.host = "category"
+        components.queryItems = [
+            URLQueryItem(name: "bundle", value: app.bundleID),
+            URLQueryItem(name: "cat", value: category.rawValue)
+        ]
+        if let url = components.url { openURL(url) }
+    }
+
+    private func lineItemRow(_ app: ReportApp, sign: String?) -> some View {
         HStack {
             appLabel(app)
                 .font(.system(size: 11, design: .monospaced))
@@ -463,7 +496,26 @@ struct TokenCategory: Codable {
     var category: AppCategory
 }
 
+// Must match TappedOverrides in the main app (CategoryClassifier.swift).
+// Categories chosen by tapping a receipt row, keyed by bundle ID.
+enum TappedOverrides {
+    static let key = "spent.categoryOverrides.tapped"
+    static func all() -> [String: AppCategory] {
+        guard let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: key),
+              let map = try? JSONDecoder().decode([String: AppCategory].self, from: data) else { return [:] }
+        return map
+    }
+    static func set(_ category: AppCategory, for bundleID: String) {
+        var map = all()
+        map[bundleID] = category
+        if let data = try? JSONEncoder().encode(map) {
+            UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: key)
+        }
+    }
+}
+
 // Category lookup, in priority order:
+// 0. receipt row tap (bundle ID), newest choice wins
 // 1. per-app token override (set in the app's Categories screen / app picker)
 // 2. legacy bundle-ID override
 // 3. bundle-ID heuristic
@@ -472,12 +524,14 @@ struct TokenCategory: Codable {
 struct ReportClassifier {
     var tokenOverrides: [TokenCategory] = []
     var bundleOverrides: [String: AppCategory] = [:]
+    var tappedOverrides: [String: AppCategory] = [:]
 
     private struct LegacyOverrides: Codable { var overrides: [String: AppCategory] = [:] }
 
     static func load() -> ReportClassifier {
         let defaults = UserDefaults(suiteName: "group.app.spent")
         var c = ReportClassifier()
+        c.tappedOverrides = TappedOverrides.all()
         if let data = defaults?.data(forKey: "spent.categoryOverrides.tokens"),
            let list = try? JSONDecoder().decode([TokenCategory].self, from: data) {
             c.tokenOverrides = list
@@ -490,6 +544,7 @@ struct ReportClassifier {
     }
 
     func classify(token: ApplicationToken?, bundleID: String) -> AppCategory {
+        if let tapped = tappedOverrides[bundleID] { return tapped }
         if let token, let match = tokenOverrides.first(where: { $0.token == token }) {
             return match.category
         }
