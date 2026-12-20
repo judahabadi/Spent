@@ -57,32 +57,27 @@ struct ReceiptView: View {
                 }
                 .padding(.horizontal, 20)
             }
-            recategorizeButton
             streakRow
             trialBanner
         }
         .padding(.bottom, 12)
     }
 
-    // Receipt rows can't be tapped to save (Apple's sandbox), so this opens
-    // Apple's app picker to change any app to Spent / Neutral / Invested.
-    private var recategorizeButton: some View {
-        Button { showRecategorize = true } label: {
-            Text("CHANGE AN APP'S CATEGORY")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .underline()
-                .foregroundStyle(.secondary)
-        }
-        .padding(.bottom, 4)
-        .sheet(isPresented: $showRecategorize) {
-            RecategorizeView()
-        }
-    }
-
     private var headerBar: some View {
         HStack {
-            Button {
-                appVM.isShowingAppSelection = true
+            // Receipt rows can't be tapped to save (Apple's sandbox), so the
+            // plus menu also opens Apple's app picker to change any app's category.
+            Menu {
+                Button {
+                    appVM.isShowingAppSelection = true
+                } label: {
+                    Label("Track apps", systemImage: "plus")
+                }
+                Button {
+                    showRecategorize = true
+                } label: {
+                    Label("Change category", systemImage: "tag")
+                }
             } label: {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 20, weight: .regular))
@@ -102,6 +97,9 @@ struct ReceiptView: View {
         .frame(height: 50)
         .sheet(isPresented: Bindable(appVM).isShowingAppSelection) {
             AppSelectionView()
+        }
+        .sheet(isPresented: $showRecategorize) {
+            RecategorizeView()
         }
     }
 
