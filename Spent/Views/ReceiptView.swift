@@ -3,6 +3,7 @@ import SwiftUI
 struct ReceiptView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var showCalendar = false
+    @State private var showAppsList = false
     @State private var shareImage: ShareImage?
 
     var body: some View {
@@ -67,8 +68,10 @@ struct ReceiptView: View {
 
     private var headerBar: some View {
         HStack {
+            // Receipt rows can't be tapped to save (Apple's sandbox), so the
+            // plus button opens a list of every app with a category menu.
             Button {
-                appVM.isShowingAppSelection = true
+                showAppsList = true
             } label: {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 20, weight: .regular))
@@ -100,6 +103,9 @@ struct ReceiptView: View {
         .frame(height: 50)
         .sheet(isPresented: Bindable(appVM).isShowingAppSelection) {
             AppSelectionView()
+        }
+        .sheet(isPresented: $showAppsList) {
+            AppsListView()
         }
         .sheet(item: $shareImage) { item in
             ShareSheet(items: [item.image])
