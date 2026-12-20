@@ -75,29 +75,13 @@ struct TotalActivityReport: DeviceActivityReportScene {
             }
         }
 
-        // Apps added with the Apps list "+" (or given a category there) get a
-        // row even before they're used, at 0 minutes.
-        var used = totals.values.filter { $0.minutes > 0 }
-        let seen = Set(used.compactMap(\.token))
-        var added = Set<ApplicationToken>()
-        for (i, token) in classifier.addedTokens.enumerated() where !seen.contains(token) && added.insert(token).inserted {
-            used.append(ReportApp(
-                id: "added.\(i)",
-                bundleID: "unknown",
-                name: "App",
-                token: token,
-                seconds: 0,
-                category: classifier.classify(token: token, bundleID: "unknown")
-            ))
-        }
-
         let start = earliest ?? Calendar.current.startOfDay(for: .now)
         let span = (latest ?? .now).timeIntervalSince(start)
         let days = max(1, Int((span / 86_400).rounded(.up)))
         let defaults = UserDefaults(suiteName: "group.app.spent")
 
         return ReceiptConfiguration(
-            apps: used,
+            apps: totals.values.filter { $0.minutes > 0 },
             settings: SpentSettings.load(),
             isDegraded: defaults?.bool(forKey: "spent.isDegraded") ?? false,
             periodStart: start,
@@ -613,10 +597,6 @@ struct ReportClassifier {
     var tokenOverrides: [TokenCategory] = []
     var bundleOverrides: [String: AppCategory] = [:]
     var tappedOverrides: [String: AppCategory] = [:]
-    var listedTokens: [ApplicationToken] = []
-
-    /// Apps the user added or categorized in the Apps list.
-    var addedTokens: [ApplicationToken] { listedTokens + tokenOverrides.map(\.token) }
 
     private struct LegacyOverrides: Codable { var overrides: [String: AppCategory] = [:] }
 
@@ -627,11 +607,6 @@ struct ReportClassifier {
         if let data = defaults?.data(forKey: "spent.categoryOverrides.tokens"),
            let list = try? JSONDecoder().decode([TokenCategory].self, from: data) {
             c.tokenOverrides = list
-        }
-        // Must match ListedAppTokens in the main app (AppsListView.swift).
-        if let data = defaults?.data(forKey: "spent.apps.listed"),
-           let list = try? JSONDecoder().decode([ApplicationToken].self, from: data) {
-            c.listedTokens = list
         }
         if let data = defaults?.data(forKey: "spent.categoryOverrides"),
            let legacy = try? JSONDecoder().decode(LegacyOverrides.self, from: data) {
