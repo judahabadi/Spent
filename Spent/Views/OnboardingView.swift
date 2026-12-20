@@ -231,6 +231,12 @@ struct OnboardingView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+
+                if appVM.settings.ratePeriod != .hourly {
+                    Text("= \(CalculationEngine.formatCurrency(appVM.settings.hourlyRate))/hr (\(Int(appVM.settings.ratePeriod.hours)) work hours per \(appVM.settings.ratePeriod.unit))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
             }
             .transition(.asymmetric(
                 insertion: .move(edge: .trailing).combined(with: .opacity),
