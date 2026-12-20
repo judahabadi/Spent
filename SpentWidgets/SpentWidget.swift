@@ -132,10 +132,16 @@ struct SpentWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: SpentProvider()) { entry in
             SpentWidgetEntryView(entry: entry)
+                // Required on iOS 17+, otherwise the widget shows an
+                // "adopt containerBackground API" placeholder.
+                .containerBackground(for: .widget) { Color(.systemBackground) }
         }
         .configurationDisplayName("Spent")
         .description("Track your screen time cost.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies([
+            .systemSmall, .systemMedium, .systemLarge,
+            .accessoryInline, .accessoryCircular, .accessoryRectangular,
+        ])
         .contentMarginsDisabled()
     }
 }
@@ -151,6 +157,9 @@ struct SpentWidgetEntryView: View {
         case .systemSmall: smallView
         case .systemMedium: mediumView
         case .systemLarge: largeView
+        case .accessoryInline: inlineView
+        case .accessoryCircular: circularView
+        case .accessoryRectangular: rectangularView
         default: smallView
         }
     }
@@ -301,6 +310,62 @@ struct SpentWidgetEntryView: View {
                 }
             }
         }
+    }
+
+    // MARK: Lock Screen
+
+    private var dueLabel: String {
+        entry.netTotal > 0 ? formatted(entry.netTotal) : "+" + formatted(abs(entry.netTotal))
+    }
+
+    // "🧾 $14.20 spent today" above the clock.
+    private var inlineView: some View {
+        Group {
+            if entry.isDegraded {
+                Text("Spent · unlock your receipt")
+            } else {
+                Text("\(Image(systemName: "receipt")) \(dueLabel) \(entry.netTotal > 0 ? "spent" : "earned") today")
+            }
+        }
+    }
+
+    private var circularView: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            VStack(spacing: 0) {
+                Image(systemName: "receipt")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(entry.isDegraded ? "--" : shortAmount(entry.netTotal))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+            }
+            .padding(4)
+        }
+    }
+
+    private var rectangularView: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(entry.netTotal > 0 ? "SPENT TODAY" : "EARNED TODAY")
+                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .widgetAccentable()
+            Text(entry.isDegraded ? "$--.--" : dueLabel)
+                .font(.system(size: 20, weight: .heavy, design: .monospaced))
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Text(entry.streak > 0 ? "🔥 \(entry.streak)-day streak" : entry.topOffender)
+                .font(.system(size: 10, design: .monospaced))
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "$14" / "$1.2k" — fits the tiny circular widget.
+    private func shortAmount(_ value: Double) -> String {
+        let v = abs(value)
+        let sign = value < 0 ? "+" : ""
+        if v >= 1000 { return sign + String(format: "$%.1fk", v / 1000) }
+        return sign + String(format: "$%.0f", v)
     }
 
     private var paywallPrompt: some View {
