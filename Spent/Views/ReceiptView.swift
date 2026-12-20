@@ -3,7 +3,7 @@ import SwiftUI
 struct ReceiptView: View {
     @Environment(AppViewModel.self) private var appVM
     @State private var showCalendar = false
-    @State private var showRecategorize = false
+    @State private var showAppsList = false
 
     var body: some View {
         GeometryReader { geo in
@@ -66,18 +66,9 @@ struct ReceiptView: View {
     private var headerBar: some View {
         HStack {
             // Receipt rows can't be tapped to save (Apple's sandbox), so the
-            // plus menu also opens Apple's app picker to change any app's category.
-            Menu {
-                Button {
-                    appVM.isShowingAppSelection = true
-                } label: {
-                    Label("Track apps", systemImage: "plus")
-                }
-                Button {
-                    showRecategorize = true
-                } label: {
-                    Label("Change category", systemImage: "tag")
-                }
+            // plus button opens a list of every app with a category menu.
+            Button {
+                showAppsList = true
             } label: {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 20, weight: .regular))
@@ -98,8 +89,8 @@ struct ReceiptView: View {
         .sheet(isPresented: Bindable(appVM).isShowingAppSelection) {
             AppSelectionView()
         }
-        .sheet(isPresented: $showRecategorize) {
-            RecategorizeView()
+        .sheet(isPresented: $showAppsList) {
+            AppsListView()
         }
     }
 
