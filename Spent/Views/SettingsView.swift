@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var showPaywall = false
     @State private var restoreMessage: String?
     @State private var versionTaps = 0
+    @AppStorage("spent.includeAllDevices", store: UserDefaults(suiteName: "group.app.spent"))
+    private var includeAllDevices = false
 
     var body: some View {
         NavigationStack {
@@ -132,7 +134,7 @@ struct SettingsView: View {
 
     private var trackedAppsSection: some View {
         let count = appVM.trackedAppCount
-        return Section("Tracked Apps") {
+        return Section {
             HStack {
                 Text("Apps tracked")
                 Spacer()
@@ -151,6 +153,11 @@ struct SettingsView: View {
             NavigationLink("App categories") {
                 CategorySettingsView()
             }
+            Toggle("Include all devices", isOn: $includeAllDevices)
+        } header: {
+            Text("Tracked Apps")
+        } footer: {
+            Text("Off: only this iPhone counts. On: adds iPads and Macs signed in to the same Apple ID.")
         }
     }
 
