@@ -18,6 +18,9 @@ extension DeviceActivityReport.Context {
 struct ReceiptReportView: View {
     let period: ReceiptPeriod
     let refreshID: UUID
+    // Off by default: count only this iPhone's usage, not an iPad/Mac on the same Apple ID.
+    @AppStorage("spent.includeAllDevices", store: UserDefaults(suiteName: "group.app.spent"))
+    private var includeAllDevices = false
 
     private var filter: DeviceActivityFilter {
         let cal = Calendar.current
@@ -28,7 +31,7 @@ struct ReceiptReportView: View {
         return DeviceActivityFilter(
             segment: .daily(during: DateInterval(start: start, end: .now)),
             users: .all,
-            devices: .all
+            devices: includeAllDevices ? .all : .init([.iPhone])
         )
     }
 
