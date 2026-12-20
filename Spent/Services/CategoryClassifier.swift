@@ -123,3 +123,38 @@ enum TokenCategoryStore {
         suite?.set(data, forKey: key)
     }
 }
+
+// MARK: - Receipt row taps (experiment)
+
+// Must match TappedOverrides in SpentActivityReport/TotalActivityView.swift.
+// Set when the user taps a receipt row: the report extension opens
+// spent://category?bundle=<id>&cat=<Spent|Neutral|Invested> and we save it here.
+// The extension checks these first.
+enum TappedOverrides {
+    static let key = "spent.categoryOverrides.tapped"
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
+
+    static func all() -> [String: AppCategory] {
+        guard let data = suite?.data(forKey: key),
+              let map = try? JSONDecoder().decode([String: AppCategory].self, from: data) else { return [:] }
+        return map
+    }
+
+    static func set(_ category: AppCategory, for bundleID: String) {
+        var map = all()
+        map[bundleID] = category
+        if let data = try? JSONEncoder().encode(map) { suite?.set(data, forKey: key) }
+    }
+
+    /// Handles spent://category?bundle=…&cat=…; returns true if it saved something.
+    @discardableResult
+    static func handle(_ url: URL) -> Bool {
+        guard url.scheme == "spent", url.host == "category",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let bundle = items.first(where: { $0.name == "bundle" })?.value, !bundle.isEmpty,
+              let raw = items.first(where: { $0.name == "cat" })?.value,
+              let category = AppCategory(rawValue: raw) else { return false }
+        set(category, for: bundle)
+        return true
+    }
+}

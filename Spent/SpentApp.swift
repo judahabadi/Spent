@@ -57,6 +57,7 @@ struct RootView: View {
         .task {
             await appVM.initialize()
         }
+        .onOpenURL { url in appVM.handleOpenURL(url) }
         .onChange(of: appVM.auth.isSignedIn) { _, isSignedIn in
             if isSignedIn {
                 Task { await appVM.initialize() }

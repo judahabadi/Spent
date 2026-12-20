@@ -147,6 +147,13 @@ final class AppViewModel {
         setCategories([(token, category)])
     }
 
+    // Receipt row-tap experiment: the report extension opens spent://category?...
+    func handleOpenURL(_ url: URL) {
+        if TappedOverrides.handle(url) {
+            reportRefreshID = UUID()
+        }
+    }
+
     // Sets categories for several apps at once (tracked or not) and refreshes.
     func setCategories(_ changes: [(ApplicationToken, AppCategory)]) {
         guard !changes.isEmpty else { return }
