@@ -106,6 +106,11 @@ enum TokenCategoryStore {
         save(list)
     }
 
+    static func remove(_ tokens: [ApplicationToken]) {
+        let drop = Set(tokens)
+        save(all().filter { !drop.contains($0.token) })
+    }
+
     /// Gives every token without a stored category the default, so the app and
     /// the report extension always agree.
     static func ensureEntries(for tokens: [ApplicationToken]) {
