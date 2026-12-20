@@ -527,6 +527,7 @@ struct SpentSettings: Codable {
 struct TokenCategory: Codable {
     var token: ApplicationToken
     var category: AppCategory
+    var updated: Date? = nil
 }
 
 // Must match TappedOverrides in the main app (CategoryClassifier.swift).
@@ -537,37 +538,51 @@ struct TokenCategory: Codable {
 // which survives updates. Reads merge both; the App Group copy wins.
 enum TappedOverrides {
     static let key = "spent.categoryOverrides.tapped"
+    static let datesKey = "spent.categoryOverrides.tapped.dates"
     private static let keychainService = "app.spent.report"
+    private static var defaults: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
 
     static func all() -> [String: AppCategory] {
-        var map = decode(readKeychain())
-        if let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: key) {
-            map.merge(decode(data)) { _, new in new }
-        }
+        var map = decode([String: AppCategory].self, readKeychain(key)) ?? [:]
+        map.merge(decode([String: AppCategory].self, defaults?.data(forKey: key)) ?? [:]) { _, new in new }
+        return map
+    }
+
+    /// When each tap happened, keyed by bundle ID.
+    static func dates() -> [String: Date] {
+        var map = decode([String: Date].self, readKeychain(datesKey)) ?? [:]
+        map.merge(decode([String: Date].self, defaults?.data(forKey: datesKey)) ?? [:]) { _, new in new }
         return map
     }
 
     static func set(_ category: AppCategory, for bundleID: String) {
         var map = all()
         map[bundleID] = category
-        guard let data = try? JSONEncoder().encode(map) else { return }
-        UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: key)
-        writeKeychain(data)
+        var times = dates()
+        times[bundleID] = .now
+        save(map, key)
+        save(times, datesKey)
     }
 
-    private static func decode(_ data: Data?) -> [String: AppCategory] {
-        guard let data, let map = try? JSONDecoder().decode([String: AppCategory].self, from: data) else { return [:] }
-        return map
+    private static func save<T: Encodable>(_ value: T, _ account: String) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        defaults?.set(data, forKey: account)
+        writeKeychain(data, account)
     }
 
-    private static var baseQuery: [String: Any] {
+    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data?) -> T? {
+        guard let data else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private static func baseQuery(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: keychainService,
-         kSecAttrAccount as String: key]
+         kSecAttrAccount as String: account]
     }
 
-    private static func readKeychain() -> Data? {
-        var query = baseQuery
+    private static func readKeychain(_ account: String) -> Data? {
+        var query = baseQuery(account)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -575,10 +590,10 @@ enum TappedOverrides {
         return item as? Data
     }
 
-    private static func writeKeychain(_ data: Data) {
+    private static func writeKeychain(_ data: Data, _ account: String) {
         let update = [kSecValueData as String: data]
-        if SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary) == errSecItemNotFound {
-            var add = baseQuery
+        if SecItemUpdate(baseQuery(account) as CFDictionary, update as CFDictionary) == errSecItemNotFound {
+            var add = baseQuery(account)
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
             SecItemAdd(add as CFDictionary, nil)
@@ -587,8 +602,9 @@ enum TappedOverrides {
 }
 
 // Category lookup, in priority order:
-// 0. receipt row tap (bundle ID), newest choice wins
-// 1. per-app token override (set in the app's Categories screen / app picker)
+// 0/1. receipt row tap (bundle ID) or the "+" page menu (token), whichever
+//      the user picked most recently
+// (an older tap with no date loses to any dated "+" page choice)
 // 2. legacy bundle-ID override
 // 3. smart default: social / video / games -> Spent, else Neutral
 // Do NOT use categoryActivity.category.localizedDisplayName — crashes for
@@ -597,6 +613,7 @@ struct ReportClassifier {
     var tokenOverrides: [TokenCategory] = []
     var bundleOverrides: [String: AppCategory] = [:]
     var tappedOverrides: [String: AppCategory] = [:]
+    var tappedDates: [String: Date] = [:]
 
     private struct LegacyOverrides: Codable { var overrides: [String: AppCategory] = [:] }
 
@@ -604,6 +621,7 @@ struct ReportClassifier {
         let defaults = UserDefaults(suiteName: "group.app.spent")
         var c = ReportClassifier()
         c.tappedOverrides = TappedOverrides.all()
+        c.tappedDates = TappedOverrides.dates()
         if let data = defaults?.data(forKey: "spent.categoryOverrides.tokens"),
            let list = try? JSONDecoder().decode([TokenCategory].self, from: data) {
             c.tokenOverrides = list
@@ -616,10 +634,16 @@ struct ReportClassifier {
     }
 
     func classify(token: ApplicationToken?, bundleID: String) -> AppCategory {
-        if let tapped = tappedOverrides[bundleID] { return tapped }
-        if let token, let match = tokenOverrides.first(where: { $0.token == token }) {
-            return match.category
+        let match = token.flatMap { t in tokenOverrides.first(where: { $0.token == t }) }
+        if let tapped = tappedOverrides[bundleID] {
+            // A "+" page choice made after the tap wins.
+            if let match, let picked = match.updated,
+               picked > (tappedDates[bundleID] ?? .distantPast) {
+                return match.category
+            }
+            return tapped
         }
+        if let match { return match.category }
         if let override = bundleOverrides[bundleID] { return override }
         return Self.heuristic(bundleID: bundleID)
     }
