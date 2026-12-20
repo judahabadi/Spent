@@ -3,6 +3,7 @@ import DeviceActivity
 import FamilyControls
 import ManagedSettings
 import SwiftUI
+import Security
 
 // The receipt is drawn HERE, inside the report extension.
 //
@@ -530,18 +531,57 @@ struct TokenCategory: Codable {
 
 // Must match TappedOverrides in the main app (CategoryClassifier.swift).
 // Categories chosen by tapping a receipt row, keyed by bundle ID.
+//
+// The App Group copy this extension writes stays in its sandbox and is wiped
+// every time the app updates, so each choice is also kept in the Keychain,
+// which survives updates. Reads merge both; the App Group copy wins.
 enum TappedOverrides {
     static let key = "spent.categoryOverrides.tapped"
+    private static let keychainService = "app.spent.report"
+
     static func all() -> [String: AppCategory] {
-        guard let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: key),
-              let map = try? JSONDecoder().decode([String: AppCategory].self, from: data) else { return [:] }
+        var map = decode(readKeychain())
+        if let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: key) {
+            map.merge(decode(data)) { _, new in new }
+        }
         return map
     }
+
     static func set(_ category: AppCategory, for bundleID: String) {
         var map = all()
         map[bundleID] = category
-        if let data = try? JSONEncoder().encode(map) {
-            UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: key)
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: key)
+        writeKeychain(data)
+    }
+
+    private static func decode(_ data: Data?) -> [String: AppCategory] {
+        guard let data, let map = try? JSONDecoder().decode([String: AppCategory].self, from: data) else { return [:] }
+        return map
+    }
+
+    private static var baseQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: keychainService,
+         kSecAttrAccount as String: key]
+    }
+
+    private static func readKeychain() -> Data? {
+        var query = baseQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
+        return item as? Data
+    }
+
+    private static func writeKeychain(_ data: Data) {
+        let update = [kSecValueData as String: data]
+        if SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary) == errSecItemNotFound {
+            var add = baseQuery
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+            SecItemAdd(add as CFDictionary, nil)
         }
     }
 }
