@@ -17,15 +17,27 @@ import Security
 
 extension DeviceActivityReport.Context {
     static let totalActivity = Self("totalActivity")
+    // Pieces used when the user picked apps with "+": the main app draws the
+    // tappable app rows itself (so category taps save) and embeds these.
+    // Must match the main app (BackfillService.swift).
+    static let receiptHeader = Self("receiptHeader")
+    static let receiptTotals = Self("receiptTotals")
+    static let receiptLine = Self("receiptLine")
+}
+
+enum ReceiptPart {
+    case full, header, totals, line
 }
 
 // MARK: - Scene
 
 struct TotalActivityReport: DeviceActivityReportScene {
-    let context: DeviceActivityReport.Context = .totalActivity
+    let context: DeviceActivityReport.Context
     let content: (ReceiptConfiguration) -> TotalActivityView
 
-    init(@ViewBuilder content: @escaping (ReceiptConfiguration) -> TotalActivityView) {
+    init(context: DeviceActivityReport.Context = .totalActivity,
+         @ViewBuilder content: @escaping (ReceiptConfiguration) -> TotalActivityView) {
+        self.context = context
         self.content = content
     }
 
@@ -112,6 +124,7 @@ struct ReportApp: Identifiable {
 
 struct TotalActivityView: View {
     let configuration: TotalActivityReport.ReceiptConfiguration
+    var part: ReceiptPart = .full
     // NEUTRAL starts collapsed; the chevron opens and closes it.
     @State private var showNeutral = false
 
@@ -135,6 +148,48 @@ struct TotalActivityView: View {
     @State private var printed = false
 
     var body: some View {
+        switch part {
+        case .full: fullReceipt
+        case .header:
+            header
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(Color(.secondarySystemBackground))
+        case .totals:
+            pinnedTotals
+                .frame(maxHeight: .infinity, alignment: .top)
+        case .line:
+            lineOnly
+        }
+    }
+
+    // One app's minutes and cost, next to the row the main app draws.
+    private var lineOnly: some View {
+        let app = configuration.apps.first
+        let sign: String? = {
+            switch app?.category {
+            case .spent: return ""
+            case .invested: return "-"
+            default: return nil
+            }
+        }()
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Text(app?.formattedDuration ?? "0m")
+                .foregroundStyle(.secondary)
+                .frame(width: 60, alignment: .trailing)
+            if let sign, !isStudent {
+                Text(degraded ? "$--.--" : sign + currency(app?.cost(hourlyRate: rate) ?? 0))
+                    .foregroundStyle(sign == "-" ? .green : .primary)
+                    .blur(radius: degraded ? 3 : 0)
+                    .frame(width: 70, alignment: .trailing)
+            }
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private var fullReceipt: some View {
         // App lines scroll; the subtotal / total block is pinned to the bottom
         // so it never scrolls out of view.
         ScrollView {
@@ -313,7 +368,7 @@ struct TotalActivityView: View {
     // points to Edit Categories, a screen the main app draws and saves.
     private func lineItem(_ app: ReportApp, sign: String?) -> some View {
         Menu {
-            Text("To change this app's category, tap Edit Categories below the receipt. Choices made there stay saved.")
+            Text("To change categories right here on the receipt, pick your apps with + at the top left. Tapping them then saves.")
         } label: {
             lineItemRow(app, sign: sign)
         }
