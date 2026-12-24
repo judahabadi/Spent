@@ -60,6 +60,19 @@ struct ReceiptView: View {
                 }
                 .padding(.horizontal, 20)
             }
+            // Receipt rows can't save a category (Apple's sandbox), so this
+            // opens the app's own list, where choices are saved.
+            Button { showAppsList = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil")
+                    Text("EDIT CATEGORIES")
+                }
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.primary.opacity(0.4), lineWidth: 1))
+            }
             streakRow
             trialBanner
         }
