@@ -112,9 +112,6 @@ struct ReportApp: Identifiable {
 
 struct TotalActivityView: View {
     let configuration: TotalActivityReport.ReceiptConfiguration
-    @Environment(\.openURL) private var openURL
-    // Row-tap experiment: categories picked on the receipt this session.
-    @State private var tapped: [String: AppCategory] = [:]
     // NEUTRAL starts collapsed; the chevron opens and closes it.
     @State private var showNeutral = false
 
@@ -123,7 +120,7 @@ struct TotalActivityView: View {
     private var degraded: Bool { configuration.isDegraded }
 
     private func apps(_ category: AppCategory) -> [ReportApp] {
-        configuration.apps.filter { (tapped[$0.id] ?? $0.category) == category }.sorted { $0.seconds > $1.seconds }
+        configuration.apps.filter { $0.category == category }.sorted { $0.seconds > $1.seconds }
     }
     private func minutes(_ category: AppCategory) -> Int {
         apps(category).reduce(0) { $0 + $1.minutes }
@@ -311,34 +308,16 @@ struct TotalActivityView: View {
         }
     }
 
-    // EXPERIMENT: tap a row to change its category. Apple sandboxes this
-    // extension, so saving may not work. We try three things at once:
-    // 1. move the row on screen right away (this session only),
-    // 2. write the choice to the App Group (likely blocked),
-    // 3. open spent://category?bundle=…&cat=… so the app saves it (may be blocked).
+    // Tapping a row can't save a category: Apple sandboxes this extension and
+    // throws away anything it writes (tested on device). So the tap just
+    // points to the "+" page, where the main app saves it.
     private func lineItem(_ app: ReportApp, sign: String?) -> some View {
         Menu {
-            ForEach(AppCategory.allCases, id: \.self) { cat in
-                Button(cat.rawValue) { recategorize(app, to: cat) }
-            }
+            Text("To change this app's category, tap + at the top left. Choices made there stay saved.")
         } label: {
             lineItemRow(app, sign: sign)
         }
         .buttonStyle(.plain)
-    }
-
-    private func recategorize(_ app: ReportApp, to category: AppCategory) {
-        tapped[app.id] = category
-        guard app.bundleID != "unknown" else { return }
-        TappedOverrides.set(category, for: app.bundleID)
-        var components = URLComponents()
-        components.scheme = "spent"
-        components.host = "category"
-        components.queryItems = [
-            URLQueryItem(name: "bundle", value: app.bundleID),
-            URLQueryItem(name: "cat", value: category.rawValue)
-        ]
-        if let url = components.url { openURL(url) }
     }
 
     private func lineItemRow(_ app: ReportApp, sign: String?) -> some View {
