@@ -310,10 +310,10 @@ struct TotalActivityView: View {
 
     // Tapping a row can't save a category: Apple sandboxes this extension and
     // throws away anything it writes (tested on device). So the tap just
-    // points to the "+" page, where the main app saves it.
+    // points to Edit Categories, a screen the main app draws and saves.
     private func lineItem(_ app: ReportApp, sign: String?) -> some View {
         Menu {
-            Text("To change this app's category, tap + at the top left. Choices made there stay saved.")
+            Text("To change this app's category, tap Edit Categories below the receipt. Choices made there stay saved.")
         } label: {
             lineItemRow(app, sign: sign)
         }
