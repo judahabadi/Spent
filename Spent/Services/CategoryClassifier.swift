@@ -196,11 +196,34 @@ enum CategoryHandoff {
         let parts = text.dropFirst(prefix.count).split(separator: "|").map(String.init)
         guard parts.count >= 2, !parts[0].isEmpty, let category = AppCategory(rawValue: parts[1]) else { return false }
         let date = parts.count >= 3 ? Double(parts[2]).map { Date(timeIntervalSince1970: $0) } ?? .now : .now
-        TappedOverrides.set(category, for: parts[0], at: date)
+        HandoffOverrides.set(category, for: parts[0], at: date)
         board.string = ""
         lastChangeCount = board.changeCount
         let defaults = UserDefaults(suiteName: "group.app.spent")
         defaults?.set((defaults?.integer(forKey: receivedCountKey) ?? 0) + 1, forKey: receivedCountKey)
         return true
+    }
+}
+
+// Receipt-row choices saved by the app after a pasteboard handoff. Kept under
+// their own keys (never written by the report extension) so the extension's
+// sandboxed copies of the tap keys can't hide them.
+// Must match the keys read in SpentActivityReport/TotalActivityView.swift.
+enum HandoffOverrides {
+    static let key = "spent.categoryOverrides.handoff"
+    static let datesKey = "spent.categoryOverrides.handoff.dates"
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
+
+    static func set(_ category: AppCategory, for bundleID: String, at date: Date) {
+        var map: [String: AppCategory] = [:]
+        if let data = suite?.data(forKey: key),
+           let saved = try? JSONDecoder().decode([String: AppCategory].self, from: data) { map = saved }
+        map[bundleID] = category
+        var dates: [String: Date] = [:]
+        if let data = suite?.data(forKey: datesKey),
+           let saved = try? JSONDecoder().decode([String: Date].self, from: data) { dates = saved }
+        dates[bundleID] = date
+        if let data = try? JSONEncoder().encode(map) { suite?.set(data, forKey: key) }
+        if let data = try? JSONEncoder().encode(dates) { suite?.set(data, forKey: datesKey) }
     }
 }
