@@ -290,6 +290,7 @@ struct SettingsView: View {
             diagRow("Saved categories", "\(savedCats.count)", .secondary)
             diagRow("Apps list apps", "\(listedCount)", .secondary)
             diagRow("Receipt taps (app)", "\(tappedCount)", .secondary)
+            diagRow("Used-app watch", ud?.string(forKey: "spent.used.diagnostics") ?? "not set up", .secondary)
             diagRow("Taps handed over", "\(ud?.integer(forKey: CategoryHandoff.receivedCountKey) ?? 0)", .secondary)
             diagRow("Build", appVersion, .secondary)
         }
