@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import ManagedSettings
 
 // Classifies apps as Spent / Invested / Neutral.
@@ -148,10 +149,17 @@ enum TappedOverrides {
         return map
     }
 
-    static func set(_ category: AppCategory, for bundleID: String) {
+    static let datesKey = "spent.categoryOverrides.tapped.dates"
+
+    static func set(_ category: AppCategory, for bundleID: String, at date: Date = .now) {
         var map = all()
         map[bundleID] = category
         if let data = try? JSONEncoder().encode(map) { suite?.set(data, forKey: key) }
+        var dates: [String: Date] = [:]
+        if let data = suite?.data(forKey: datesKey),
+           let saved = try? JSONDecoder().decode([String: Date].self, from: data) { dates = saved }
+        dates[bundleID] = date
+        if let data = try? JSONEncoder().encode(dates) { suite?.set(data, forKey: datesKey) }
     }
 
     /// Handles spent://category?bundle=…&cat=…; returns true if it saved something.
@@ -163,6 +171,36 @@ enum TappedOverrides {
               let raw = items.first(where: { $0.name == "cat" })?.value,
               let category = AppCategory(rawValue: raw) else { return false }
         set(category, for: bundle)
+        return true
+    }
+}
+
+// MARK: - Receipt tap handoff (experiment)
+
+// The report extension puts "spent-category:<bundle>|<Spent|Neutral|Invested>|<time>"
+// on the pasteboard when a receipt row is tapped. We watch the pasteboard's
+// change count (reading it shows no paste banner) and save what we find.
+// Must match CategoryHandoff in SpentActivityReport/TotalActivityView.swift.
+enum CategoryHandoff {
+    static let prefix = "spent-category:"
+    private static var lastChangeCount = -1
+    static let receivedCountKey = "spent.handoff.received"
+
+    /// Returns true if a new choice was saved.
+    @discardableResult
+    static func receive() -> Bool {
+        let board = UIPasteboard.general
+        guard board.changeCount != lastChangeCount else { return false }
+        lastChangeCount = board.changeCount
+        guard board.hasStrings, let text = board.string, text.hasPrefix(prefix) else { return false }
+        let parts = text.dropFirst(prefix.count).split(separator: "|").map(String.init)
+        guard parts.count >= 2, !parts[0].isEmpty, let category = AppCategory(rawValue: parts[1]) else { return false }
+        let date = parts.count >= 3 ? Double(parts[2]).map { Date(timeIntervalSince1970: $0) } ?? .now : .now
+        TappedOverrides.set(category, for: parts[0], at: date)
+        board.string = ""
+        lastChangeCount = board.changeCount
+        let defaults = UserDefaults(suiteName: "group.app.spent")
+        defaults?.set((defaults?.integer(forKey: receivedCountKey) ?? 0) + 1, forKey: receivedCountKey)
         return true
     }
 }

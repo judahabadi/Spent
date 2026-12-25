@@ -42,17 +42,10 @@ struct ReceiptReportView: View {
     private var includeAllDevices = false
 
     var body: some View {
-        // Apps picked with the receipt's "+": the app draws their rows itself,
-        // so tapping a row saves its category. With none picked, the extension
-        // draws the whole receipt for every app used (rows can't save there).
-        let picked = ListedAppTokens.all()
-        if picked.isEmpty {
-            DeviceActivityReport(.totalActivity,
-                                 filter: ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: []))
-                .id(refreshID)
-        } else {
-            PickedReceiptView(period: period, refreshID: refreshID, apps: picked, includeAllDevices: includeAllDevices)
-        }
+        // Every app used shows on the receipt (no picking needed).
+        DeviceActivityReport(.totalActivity,
+                             filter: ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: []))
+            .id(refreshID)
     }
 }
 

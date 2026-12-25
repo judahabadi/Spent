@@ -4,6 +4,7 @@ import FamilyControls
 import ManagedSettings
 import SwiftUI
 import Security
+import UIKit
 
 // The receipt is drawn HERE, inside the report extension.
 //
@@ -127,13 +128,15 @@ struct TotalActivityView: View {
     var part: ReceiptPart = .full
     // NEUTRAL starts collapsed; the chevron opens and closes it.
     @State private var showNeutral = false
+    // Categories picked by tapping rows (shown right away).
+    @State private var tapped: [String: AppCategory] = [:]
 
     private var rate: Double { configuration.settings.hourlyRate }
     private var isStudent: Bool { configuration.settings.userMode.isStudent }
     private var degraded: Bool { configuration.isDegraded }
 
     private func apps(_ category: AppCategory) -> [ReportApp] {
-        configuration.apps.filter { $0.category == category }.sorted { $0.seconds > $1.seconds }
+        configuration.apps.filter { (tapped[$0.id] ?? $0.category) == category }.sorted { $0.seconds > $1.seconds }
     }
     private func minutes(_ category: AppCategory) -> Int {
         apps(category).reduce(0) { $0 + $1.minutes }
@@ -363,16 +366,38 @@ struct TotalActivityView: View {
         }
     }
 
-    // Tapping a row can't save a category: Apple sandboxes this extension and
-    // throws away anything it writes (tested on device). So the tap just
-    // points to Edit Categories, a screen the main app draws and saves.
+    // Tap a row to change its category. The row moves right away. Apple
+    // sandboxes this extension, so to make the choice stick we also hand it to
+    // the main app through the pasteboard (the app saves it the next time it's
+    // active), besides the App Group and Keychain copies.
     private func lineItem(_ app: ReportApp, sign: String?) -> some View {
         Menu {
-            Text("To change categories right here on the receipt, pick your apps with + at the top left. Tapping them then saves.")
+            ForEach(AppCategory.allCases, id: \.self) { cat in
+                Button {
+                    recategorize(app, to: cat)
+                } label: {
+                    if category(of: app) == cat {
+                        Label(cat.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(cat.rawValue)
+                    }
+                }
+            }
         } label: {
             lineItemRow(app, sign: sign)
         }
         .buttonStyle(.plain)
+    }
+
+    private func category(of app: ReportApp) -> AppCategory {
+        tapped[app.id] ?? app.category
+    }
+
+    private func recategorize(_ app: ReportApp, to category: AppCategory) {
+        withAnimation(.easeInOut(duration: 0.2)) { tapped[app.id] = category }
+        guard app.bundleID != "unknown" else { return }
+        TappedOverrides.set(category, for: app.bundleID)
+        CategoryHandoff.send(bundleID: app.bundleID, category: category)
     }
 
     private func lineItemRow(_ app: ReportApp, sign: String?) -> some View {
@@ -632,6 +657,16 @@ enum TappedOverrides {
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
             SecItemAdd(add as CFDictionary, nil)
         }
+    }
+}
+
+// Hands a receipt-row choice to the main app via the pasteboard, which may be
+// the one channel out of this sandbox. Format must match CategoryHandoff in
+// the main app (CategoryClassifier.swift).
+enum CategoryHandoff {
+    static let prefix = "spent-category:"
+    static func send(bundleID: String, category: AppCategory) {
+        UIPasteboard.general.string = "\(prefix)\(bundleID)|\(category.rawValue)|\(Date().timeIntervalSince1970)"
     }
 }
 

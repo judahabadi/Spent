@@ -29,6 +29,7 @@ final class AppViewModel {
 
     private var updateTimer: Timer?
     private var reportTimer: Timer?
+    private var handoffTimer: Timer?
     private var isInitializing = false
     private var lastPublishedDegraded: Bool?
 
@@ -269,6 +270,14 @@ final class AppViewModel {
         updateTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 await self?.loadTodayReceipt()
+            }
+        }
+
+        // Pick up receipt-row category taps handed over by the extension.
+        handoffTimer?.invalidate()
+        handoffTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                if CategoryHandoff.receive() { self?.reportRefreshID = UUID() }
             }
         }
 
