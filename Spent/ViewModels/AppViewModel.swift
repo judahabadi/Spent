@@ -57,6 +57,7 @@ final class AppViewModel {
 
         if TrialStore.startDate == nil { TrialStore.startDate = .now }
         migrateMonitoringIfNeeded()
+        migrateUsedTrackingIfNeeded()
         if let local = loadLocalStreak() {
             streak = local
         } else {
@@ -179,6 +180,15 @@ final class AppViewModel {
             screenTime.setupAppTracking(selection: selection, names: [])
         }
         shared?.set(2, forKey: "spent.monitoring.version")
+    }
+
+    // v2 of the used-app watch counts usage from before setup. Restart it once
+    // for people who already did the Select All setup.
+    private func migrateUsedTrackingIfNeeded() {
+        guard (shared?.integer(forKey: "spent.used.version") ?? 0) < 2 else { return }
+        let all = AllAppTokens.all()
+        if !all.isEmpty { screenTime.setupUsedTracking(tokens: all) }
+        shared?.set(2, forKey: "spent.used.version")
     }
 
     // MARK: - Streaks / day scoring

@@ -18,6 +18,7 @@ extension DeviceActivityReport.Context {
     static let receiptHeader = Self("receiptHeader")
     static let receiptTotals = Self("receiptTotals")
     static let receiptLine = Self("receiptLine")
+    static let receiptRest = Self("receiptRest")
 }
 
 enum ReceiptFilter {
@@ -67,9 +68,12 @@ struct ReceiptReportView: View {
             }
             .sheet(isPresented: $showSetup) { setupSheet }
         } else {
-            // After setup: the app draws each used app's row, so taps save.
+            // After setup: the app draws each used app it knows, so taps save;
+            // the extension draws the rest, skipping the ones listed here.
+            let used = UsedApps.tokens(for: period, from: all)
+            let _ = HostRows.save(used)
             PickedReceiptView(period: period, refreshID: refreshID,
-                              apps: UsedApps.tokens(for: period, from: all),
+                              apps: used,
                               filterApps: all,
                               includeAllDevices: includeAllDevices)
         }
@@ -117,6 +121,15 @@ enum AllAppTokens {
     }
 }
 
+// The apps the main app is drawing as rows right now. The extension's
+// "receiptRest" part skips these. Must match the key read in the extension.
+enum HostRows {
+    static func save(_ tokens: [ApplicationToken]) {
+        guard let data = try? JSONEncoder().encode(tokens) else { return }
+        UserDefaults(suiteName: "group.app.spent")?.set(data, forKey: "spent.receipt.hostRows")
+    }
+}
+
 // Which apps were used (1+ minute) on which days. SpentActivityMonitor writes
 // "spent.used.<yyyy-MM-dd>" = [index into AllAppTokens] when an app's 1-minute
 // event fires. Lets the receipt hide apps with 0 minutes.
@@ -150,9 +163,9 @@ struct PickedReceiptView: View {
     let includeAllDevices: Bool
     @State private var showNeutral = false
 
+    // Header, totals and the rest of the rows cover every app.
     private var allFilter: DeviceActivityFilter {
-        ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices,
-                           apps: Set(filterApps.isEmpty ? apps : filterApps))
+        ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: [])
     }
 
     private func lineFilter(_ token: ApplicationToken) -> DeviceActivityFilter {
@@ -164,36 +177,47 @@ struct PickedReceiptView: View {
         apps.filter { TokenCategoryStore.storedCategory(for: $0) == category }
     }
 
+    // Rough height of the app-drawn rows, so they take only the room they need.
+    private var hostRowsHeight: CGFloat {
+        let groups: [[ApplicationToken]] = [tokens(in: .spent), tokens(in: .invested), tokens(in: nil)]
+        let neutral = tokens(in: .neutral)
+        let titles = groups.filter { !$0.isEmpty }.count + (neutral.isEmpty ? 0 : 1)
+        let rows = groups.reduce(0) { $0 + $1.count } + (showNeutral ? neutral.count : 0)
+        return CGFloat(titles) * 30 + CGFloat(rows) * 30 + 8
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 0) {
-                    DeviceActivityReport(.receiptHeader, filter: allFilter)
-                        .frame(height: 190)
-                        .allowsHitTesting(false)
-                        .id(refreshID)
-                    HostDashedDivider()
-                    if apps.isEmpty {
-                        Text("Apps show here after you use them for a minute.")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 20)
-                            .padding(.horizontal, 16)
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                DeviceActivityReport(.receiptHeader, filter: allFilter)
+                    .frame(height: 190)
+                    .allowsHitTesting(false)
+                    .id(refreshID)
+                    .padding(.horizontal, 20)
+                // Apps Spent knows: drawn by the app, so category taps save.
+                if !apps.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            section("SPENT", tokens(in: .spent))
+                            section("INVESTED", tokens(in: .invested))
+                            section("AUTO", tokens(in: nil))
+                            neutralSection
+                        }
+                        .background(Color(.secondarySystemBackground))
+                        .padding(.horizontal, 20)
                     }
-                    section("SPENT", tokens(in: .spent))
-                    section("INVESTED", tokens(in: .invested))
-                    section("AUTO", tokens(in: nil))
-                    neutralSection
-                    Spacer().frame(height: 12)
+                    .frame(height: min(hostRowsHeight, geo.size.height * 0.5))
                 }
-                .background(Color(.secondarySystemBackground))
-                .padding(.horizontal, 20)
-                .padding(.bottom, 12)
+                // Every other used app, drawn by the extension (never empty
+                // while Spent is still learning which apps you use).
+                DeviceActivityReport(.receiptRest, filter: allFilter)
+                    .frame(maxHeight: .infinity)
+                    .id(refreshID)
+                DeviceActivityReport(.receiptTotals, filter: allFilter)
+                    .frame(height: 150)
+                    .allowsHitTesting(false)
+                    .id(refreshID)
             }
-            DeviceActivityReport(.receiptTotals, filter: allFilter)
-                .frame(height: 150)
-                .allowsHitTesting(false)
-                .id(refreshID)
         }
         .background(Color(.systemBackground))
     }

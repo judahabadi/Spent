@@ -171,10 +171,21 @@ final class ScreenTimeService {
             guard i < available else { break }
             var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
             for index in start..<min(start + Self.usedEventsPerActivity, tokens.count) {
-                events[DeviceActivityEvent.Name("used\(index)")] = DeviceActivityEvent(
-                    applications: [tokens[index]],
-                    threshold: DateComponents(minute: 1)
-                )
+                // includesPastActivity: count today's usage from before the
+                // setup too (otherwise nothing shows until an app gets a fresh
+                // minute after setup).
+                if #available(iOS 17.4, *) {
+                    events[DeviceActivityEvent.Name("used\(index)")] = DeviceActivityEvent(
+                        applications: [tokens[index]],
+                        threshold: DateComponents(minute: 1),
+                        includesPastActivity: true
+                    )
+                } else {
+                    events[DeviceActivityEvent.Name("used\(index)")] = DeviceActivityEvent(
+                        applications: [tokens[index]],
+                        threshold: DateComponents(minute: 1)
+                    )
+                }
             }
             if (try? deviceActivityCenter.startMonitoring(DeviceActivityName("used-\(i)"), during: schedule, events: events)) != nil {
                 started += 1

@@ -16,5 +16,8 @@ struct SpentActivityReportExtension: DeviceActivityReportExtension {
         TotalActivityReport(context: .receiptLine) { config in
             TotalActivityView(configuration: config, part: .line)
         }
+        TotalActivityReport(context: .receiptRest) { config in
+            TotalActivityView(configuration: config, part: .rest)
+        }
     }
 }

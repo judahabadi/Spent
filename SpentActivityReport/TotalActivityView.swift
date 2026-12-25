@@ -24,10 +24,11 @@ extension DeviceActivityReport.Context {
     static let receiptHeader = Self("receiptHeader")
     static let receiptTotals = Self("receiptTotals")
     static let receiptLine = Self("receiptLine")
+    static let receiptRest = Self("receiptRest")
 }
 
 enum ReceiptPart {
-    case full, header, totals, line
+    case full, header, totals, line, rest
 }
 
 // MARK: - Scene
@@ -135,8 +136,20 @@ struct TotalActivityView: View {
     private var isStudent: Bool { configuration.settings.userMode.isStudent }
     private var degraded: Bool { configuration.isDegraded }
 
+    // In .rest mode, apps the main app already draws as rows are skipped.
+    // Must match the key written in the main app (BackfillService.swift).
+    private var visibleApps: [ReportApp] {
+        guard part == .rest,
+              let data = UserDefaults(suiteName: "group.app.spent")?.data(forKey: "spent.receipt.hostRows"),
+              let list = try? JSONDecoder().decode([ApplicationToken].self, from: data) else {
+            return configuration.apps
+        }
+        let skip = Set(list)
+        return configuration.apps.filter { app in app.token.map { !skip.contains($0) } ?? true }
+    }
+
     private func apps(_ category: AppCategory) -> [ReportApp] {
-        configuration.apps.filter { (tapped[$0.id] ?? $0.category) == category }.sorted { $0.seconds > $1.seconds }
+        visibleApps.filter { (tapped[$0.id] ?? $0.category) == category }.sorted { $0.seconds > $1.seconds }
     }
     private func minutes(_ category: AppCategory) -> Int {
         apps(category).reduce(0) { $0 + $1.minutes }
@@ -162,7 +175,24 @@ struct TotalActivityView: View {
                 .frame(maxHeight: .infinity, alignment: .top)
         case .line:
             lineOnly
+        case .rest:
+            restRows
         }
+    }
+
+    // Used apps the main app doesn't draw yet (Spent hasn't learned them).
+    // Taps here move the row for now but can't save (Apple's sandbox).
+    private var restRows: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                section("SPENT", apps(.spent), sign: "")
+                section("INVESTED", apps(.invested), sign: "-")
+                neutralSection
+            }
+            .background(Color(.secondarySystemBackground))
+            .padding(.horizontal, 20)
+        }
+        .background(Color(.systemBackground))
     }
 
     // One app's minutes and cost, next to the row the main app draws.
