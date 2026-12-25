@@ -60,19 +60,6 @@ struct ReceiptView: View {
                 }
                 .padding(.horizontal, 20)
             }
-            // Receipt rows can't save a category (Apple's sandbox), so this
-            // opens the app's own list, where choices are saved.
-            Button { showAppsList = true } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "pencil")
-                    Text("EDIT CATEGORIES")
-                }
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.primary)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 14)
-                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.primary.opacity(0.4), lineWidth: 1))
-            }
             streakRow
             trialBanner
         }
@@ -81,16 +68,6 @@ struct ReceiptView: View {
 
     private var headerBar: some View {
         HStack {
-            // Receipt rows can't be tapped to save (Apple's sandbox), so the
-            // plus button opens a list of every app with a category menu.
-            Button {
-                showAppsList = true
-            } label: {
-                Image(systemName: "plus.circle")
-                    .font(.system(size: 20, weight: .regular))
-                    .foregroundStyle(.primary)
-            }
-            .padding(.leading, 20)
             Spacer()
             // Share today's totals (only when the receipt is unlocked).
             if !appVM.isDegraded && appVM.selectedPeriod == .daily {
