@@ -691,6 +691,22 @@ struct ReportClassifier {
         var c = ReportClassifier()
         c.tappedOverrides = TappedOverrides.all()
         c.tappedDates = TappedOverrides.dates()
+        // Choices the main app saved from a pasteboard handoff (its own keys,
+        // which this extension never writes). Newest choice per app wins.
+        // Must match HandoffOverrides in the main app (CategoryClassifier.swift).
+        if let data = defaults?.data(forKey: "spent.categoryOverrides.handoff"),
+           let handoff = try? JSONDecoder().decode([String: AppCategory].self, from: data) {
+            var handoffDates: [String: Date] = [:]
+            if let d = defaults?.data(forKey: "spent.categoryOverrides.handoff.dates"),
+               let saved = try? JSONDecoder().decode([String: Date].self, from: d) { handoffDates = saved }
+            for (bundle, cat) in handoff {
+                let when = handoffDates[bundle] ?? .distantPast
+                if when >= (c.tappedDates[bundle] ?? .distantPast) {
+                    c.tappedOverrides[bundle] = cat
+                    c.tappedDates[bundle] = when
+                }
+            }
+        }
         if let data = defaults?.data(forKey: "spent.categoryOverrides.tokens"),
            let list = try? JSONDecoder().decode([TokenCategory].self, from: data) {
             c.tokenOverrides = list
