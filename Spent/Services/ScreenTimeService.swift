@@ -147,8 +147,46 @@ final class ScreenTimeService {
         defaults?.set(Date.now.timeIntervalSince1970, forKey: "spent.monitoring.diagnostics.ts")
     }
 
+    // One 1-minute event per app (from the "Select all" setup), so the monitor
+    // can record which apps were used each day and the receipt can hide apps
+    // with 0 minutes. Uses the activities left over after per-app tracking
+    // (iOS allows 20 in total). Event name "used<N>", N = index in the list.
+    static let usedEventsPerActivity = 40
+
+    func setupUsedTracking(tokens: [ApplicationToken]) {
+        let defaults = UserDefaults(suiteName: "group.app.spent")
+        deviceActivityCenter.stopMonitoring((0..<Self.maxActivities).map { DeviceActivityName("used-\($0)") })
+        guard !tokens.isEmpty else { return }
+        let trackedCount = defaults?.integer(forKey: "spent.apps.count") ?? 0
+        let trackingActivities = (trackedCount + Self.groupSize - 1) / Self.groupSize
+        let available = max(0, Self.maxActivities - trackingActivities)
+        let schedule = DeviceActivitySchedule(
+            intervalStart: DateComponents(hour: 0, minute: 0),
+            intervalEnd: DateComponents(hour: 23, minute: 59),
+            repeats: true
+        )
+        var started = 0
+        var covered = 0
+        for (i, start) in stride(from: 0, to: tokens.count, by: Self.usedEventsPerActivity).enumerated() {
+            guard i < available else { break }
+            var events: [DeviceActivityEvent.Name: DeviceActivityEvent] = [:]
+            for index in start..<min(start + Self.usedEventsPerActivity, tokens.count) {
+                events[DeviceActivityEvent.Name("used\(index)")] = DeviceActivityEvent(
+                    applications: [tokens[index]],
+                    threshold: DateComponents(minute: 1)
+                )
+            }
+            if (try? deviceActivityCenter.startMonitoring(DeviceActivityName("used-\(i)"), during: schedule, events: events)) != nil {
+                started += 1
+                covered += events.count
+            }
+        }
+        defaults?.set("used apps watched=\(covered)/\(tokens.count) activities=\(started)", forKey: "spent.used.diagnostics")
+    }
+
     func stopMonitoring() {
-        let names = (0..<Self.maxActivities).map { DeviceActivityName("tracking-\($0)") } + [.daily]
+        let names = (0..<Self.maxActivities).map { DeviceActivityName("tracking-\($0)") }
+            + (0..<Self.maxActivities).map { DeviceActivityName("used-\($0)") } + [.daily]
             + (0...23).map { DeviceActivityName.hour($0) }
         deviceActivityCenter.stopMonitoring(names)
     }

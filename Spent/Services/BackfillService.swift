@@ -41,11 +41,99 @@ struct ReceiptReportView: View {
     @AppStorage("spent.includeAllDevices", store: UserDefaults(suiteName: "group.app.spent"))
     private var includeAllDevices = false
 
+    @Environment(AppViewModel.self) private var appVM
+    @State private var showSetup = false
+    @State private var setupSelection = FamilyActivitySelection(includeEntireCategory: true)
+
     var body: some View {
-        // Every app used shows on the receipt (no picking needed).
-        DeviceActivityReport(.totalActivity,
-                             filter: ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: []))
-            .id(refreshID)
+        let all = AllAppTokens.all()
+        if all.isEmpty {
+            // Before the one-time setup: the extension draws every used app.
+            // Taps there can't save (Apple's sandbox), so offer the setup.
+            VStack(spacing: 0) {
+                Button { showSetup = true } label: {
+                    Text("MAKE CATEGORY TAPS SAVE: SELECT ALL APPS ONCE")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(.primary.opacity(0.4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                DeviceActivityReport(.totalActivity,
+                                     filter: ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: []))
+                    .id(refreshID)
+            }
+            .sheet(isPresented: $showSetup) { setupSheet }
+        } else {
+            // After setup: the app draws each used app's row, so taps save.
+            PickedReceiptView(period: period, refreshID: refreshID,
+                              apps: UsedApps.tokens(for: period, from: all),
+                              filterApps: all,
+                              includeAllDevices: includeAllDevices)
+        }
+    }
+
+    private var setupSheet: some View {
+        NavigationStack {
+            FamilyActivityPicker(footerText: "Tap \"All Apps & Categories\" at the top, then Save. Spent only uses this to list your apps.",
+                                 selection: $setupSelection)
+                .navigationTitle("Select All Apps")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { showSetup = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            let tokens = Array(setupSelection.applicationTokens)
+                            AllAppTokens.save(tokens)
+                            appVM.screenTime.setupUsedTracking(tokens: tokens)
+                            showSetup = false
+                            appVM.reportRefreshID = UUID()
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Every app on the phone, from the one-time "Select all" setup (Apple's picker
+// with includeEntireCategory, so whole categories come back as app tokens).
+enum AllAppTokens {
+    private static let key = "spent.apps.all"
+    private static var suite: UserDefaults? { UserDefaults(suiteName: "group.app.spent") }
+
+    static func all() -> [ApplicationToken] {
+        guard let data = suite?.data(forKey: key),
+              let list = try? JSONDecoder().decode([ApplicationToken].self, from: data) else { return [] }
+        return list
+    }
+
+    static func save(_ tokens: [ApplicationToken]) {
+        guard let data = try? JSONEncoder().encode(tokens) else { return }
+        suite?.set(data, forKey: key)
+    }
+}
+
+// Which apps were used (1+ minute) on which days. SpentActivityMonitor writes
+// "spent.used.<yyyy-MM-dd>" = [index into AllAppTokens] when an app's 1-minute
+// event fires. Lets the receipt hide apps with 0 minutes.
+enum UsedApps {
+    static func key(_ day: String) -> String { "spent.used.\(day)" }
+
+    static func tokens(for period: ReceiptPeriod, from all: [ApplicationToken]) -> [ApplicationToken] {
+        let defaults = UserDefaults(suiteName: "group.app.spent")
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        var used = Set<Int>()
+        for offset in 0..<period.days {
+            guard let day = cal.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let list = defaults?.array(forKey: key(ThresholdDataStore.dayStamp(day))) as? [Int] ?? []
+            used.formUnion(list)
+        }
+        return all.enumerated().filter { used.contains($0.offset) }.map(\.element)
     }
 }
 
@@ -58,11 +146,13 @@ struct PickedReceiptView: View {
     let period: ReceiptPeriod
     let refreshID: UUID
     let apps: [ApplicationToken]
+    var filterApps: [ApplicationToken] = []
     let includeAllDevices: Bool
     @State private var showNeutral = false
 
     private var allFilter: DeviceActivityFilter {
-        ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices, apps: Set(apps))
+        ReceiptFilter.make(period: period, includeAllDevices: includeAllDevices,
+                           apps: Set(filterApps.isEmpty ? apps : filterApps))
     }
 
     private func lineFilter(_ token: ApplicationToken) -> DeviceActivityFilter {
@@ -83,6 +173,13 @@ struct PickedReceiptView: View {
                         .allowsHitTesting(false)
                         .id(refreshID)
                     HostDashedDivider()
+                    if apps.isEmpty {
+                        Text("Apps show here after you use them for a minute.")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 20)
+                            .padding(.horizontal, 16)
+                    }
                     section("SPENT", tokens(in: .spent))
                     section("INVESTED", tokens(in: .invested))
                     section("AUTO", tokens(in: nil))

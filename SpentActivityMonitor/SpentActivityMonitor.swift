@@ -75,6 +75,17 @@ final class SpentDeviceActivityMonitor: DeviceActivityMonitor {
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
         let raw = event.rawValue
+        // "used<N>": app N (index in spent.apps.all) reached 1 minute today.
+        // Must match UsedApps in the main app (BackfillService.swift).
+        if raw.hasPrefix("used"), let index = Int(raw.dropFirst(4)) {
+            let key = "spent.used.\(Self.dayStamp(.now))"
+            var list = defaults?.array(forKey: key) as? [Int] ?? []
+            if !list.contains(index) {
+                list.append(index)
+                defaults?.set(list, forKey: key)
+            }
+            return
+        }
         let parts = raw.components(separatedBy: "-")
         guard parts.count == 2,
               parts[0].hasPrefix("app"),
