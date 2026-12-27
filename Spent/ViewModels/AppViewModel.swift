@@ -26,6 +26,9 @@ final class AppViewModel {
     var isShowingAppSelection = false
     var receiptHistory: [DailyReceipt] = []
     var reportRefreshID = UUID()
+    // Bumped when a category changes. Only the receipt parts whose numbers
+    // depend on it redraw (not every row), so a tap doesn't blink the screen.
+    var categoryRefreshID = UUID()
 
     private var updateTimer: Timer?
     private var reportTimer: Timer?
@@ -152,7 +155,7 @@ final class AppViewModel {
     // Forgets saved categories so those apps go back to automatic sorting.
     func clearCategories(_ tokens: [ApplicationToken]) {
         TokenCategoryStore.remove(tokens)
-        reportRefreshID = UUID()
+        categoryRefreshID = UUID()
         Task { await loadTodayReceipt() }
     }
 
@@ -167,7 +170,7 @@ final class AppViewModel {
     func setCategories(_ changes: [(ApplicationToken, AppCategory)]) {
         guard !changes.isEmpty else { return }
         TokenCategoryStore.set(changes)
-        reportRefreshID = UUID()
+        categoryRefreshID = UUID()
         Task { await loadTodayReceipt() }
     }
 
