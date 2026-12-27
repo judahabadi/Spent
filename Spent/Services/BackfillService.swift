@@ -177,13 +177,16 @@ struct PickedReceiptView: View {
         apps.filter { TokenCategoryStore.storedCategory(for: $0) == category }
     }
 
+    private var totalsID: String { "\(refreshID)-\(appVM.categoryRefreshID)" }
+    private static let rowHeight: CGFloat = 40
+
     // Rough height of the app-drawn rows, so they take only the room they need.
     private var hostRowsHeight: CGFloat {
         let groups: [[ApplicationToken]] = [tokens(in: .spent), tokens(in: .invested), tokens(in: nil)]
         let neutral = tokens(in: .neutral)
         let titles = groups.filter { !$0.isEmpty }.count + (neutral.isEmpty ? 0 : 1)
         let rows = groups.reduce(0) { $0 + $1.count } + (showNeutral ? neutral.count : 0)
-        return CGFloat(titles) * 30 + CGFloat(rows) * 30 + 8
+        return CGFloat(titles) * 30 + CGFloat(rows) * Self.rowHeight + 8
     }
 
     var body: some View {
@@ -192,7 +195,7 @@ struct PickedReceiptView: View {
                 DeviceActivityReport(.receiptHeader, filter: allFilter)
                     .frame(height: 190)
                     .allowsHitTesting(false)
-                    .id(refreshID)
+                    .id(totalsID)
                     .padding(.horizontal, 20)
                 // Apps Spent knows: drawn by the app, so category taps save.
                 if !apps.isEmpty {
@@ -212,11 +215,11 @@ struct PickedReceiptView: View {
                 // while Spent is still learning which apps you use).
                 DeviceActivityReport(.receiptRest, filter: allFilter)
                     .frame(maxHeight: .infinity)
-                    .id(refreshID)
+                    .id(totalsID)
                 DeviceActivityReport(.receiptTotals, filter: allFilter)
                     .frame(height: 150)
                     .allowsHitTesting(false)
-                    .id(refreshID)
+                    .id(totalsID)
             }
         }
         .background(Color(.systemBackground))
@@ -296,13 +299,14 @@ struct PickedReceiptView: View {
             }
             .buttonStyle(.plain)
             // Minutes and cost for this one app, drawn by the extension.
+            // Redraws only when this row's category changes (no blink).
             DeviceActivityReport(.receiptLine, filter: lineFilter(token))
-                .frame(width: 140, height: 22)
+                .frame(width: 140, height: Self.rowHeight)
                 .allowsHitTesting(false)
-                .id(refreshID)
+                .id("\(refreshID)-\(current?.rawValue ?? "auto")")
         }
+        .frame(height: Self.rowHeight)
         .padding(.horizontal, 16)
-        .padding(.vertical, 4)
     }
 }
 

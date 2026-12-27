@@ -171,7 +171,8 @@ struct TotalActivityView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .background(Color(.secondarySystemBackground))
         case .totals:
-            pinnedTotals
+            // No side shadow here: the header and rows above have none.
+            totalsBlock(shadow: false)
                 .frame(maxHeight: .infinity, alignment: .top)
         case .line:
             lineOnly
@@ -218,8 +219,13 @@ struct TotalActivityView: View {
             }
         }
         .font(.system(size: 11, design: .monospaced))
+        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
+        // Centered in the row the main app gives it; ignore safe areas so the
+        // text isn't pushed up and clipped.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
         .background(Color(.secondarySystemBackground))
+        .ignoresSafeArea()
     }
 
     private var fullReceipt: some View {
@@ -253,7 +259,9 @@ struct TotalActivityView: View {
         }
     }
 
-    private var pinnedTotals: some View {
+    private var pinnedTotals: some View { totalsBlock(shadow: true) }
+
+    private func totalsBlock(shadow: Bool) -> some View {
         VStack(spacing: 0) {
             DashedDivider()
             totals
@@ -261,7 +269,7 @@ struct TotalActivityView: View {
         }
         .background(Color(.secondarySystemBackground))
         .clipShape(TornEdgeShape())
-        .shadow(color: .black.opacity(0.12), radius: 8, y: -2)
+        .shadow(color: .black.opacity(shadow ? 0.12 : 0), radius: 8, y: -2)
         .padding(.horizontal, 20)
         .padding(.bottom, 8)
         .background(Color(.systemBackground))
